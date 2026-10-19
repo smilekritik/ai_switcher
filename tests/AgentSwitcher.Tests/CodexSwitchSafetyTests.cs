@@ -274,4 +274,156 @@ public sealed class CodexSwitchSafetyTests : IDisposable
         public Task LaunchAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task LaunchLoginAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
+
+    // A running Codex that writes its refreshed (rotated) tokens to auth.json while closing.
+    private sealed class RotatingOnExitProcesses(LiveAuthFileStore live, byte[] rotated) : ICodexProcessService
+    {
+        private bool _running = true;
+        public bool IsRunning() => _running;
+        public bool IsOpen() => _running;
+        public async Task StopAsync(CancellationToken cancellationToken = default)
+        {
+            await live.ReplaceAtomicAsync(rotated, cancellationToken);
+            _running = false;
+        }
+        public Task LaunchAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task LaunchLoginAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private static byte[] AuthFor(string accountId, string userId, string token, string email)
+    {
+        static string Part(object value) => Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(value))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var claims = new Dictionary<string, object>
+        {
+            ["email"] = email,
+            ["https://api.openai.com/auth"] = new Dictionary<string, string> { ["chatgpt_account_id"] = accountId, ["chatgpt_user_id"] = userId }
+        };
+        var jwt = $"eyJhbGciOiJub25lIn0.{Part(claims)}.c2ln";
+        return JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            tokens = new { access_token = token, account_id = accountId, id_token = jwt, refresh_token = "refresh-" + token }
+        });
+    }
+
+    [Fact]
+    public async Task Capture_SameEmailInAnotherWorkspace_CreatesNewProfile_AndKeepsTheSavedOne()
+    {
+        // Personal plan and a company seat under one e-mail: different workspaces.
+        var (service, repo, live, vault, _) = await CreateServiceAsync();
+        var personal = AuthFor("ws-personal", "user-1", "token-personal", "me@example.com");
+        var team = AuthFor("ws-team", "user-1", "token-team", "me@example.com");
+        await live.ReplaceAtomicAsync(personal, CancellationToken.None);
+        var personalProfile = await service.CaptureCurrentAsync("Personal", "", "");
+
+        await live.ReplaceAtomicAsync(team, CancellationToken.None); // `codex login` into the company seat
+        Assert.Null(await service.GetLiveProfileAsync());
+        var teamProfile = await service.CaptureCurrentAsync("Team", "", "");
+
+        Assert.NotEqual(personalProfile.Id, teamProfile.Id);
+        Assert.Equal(personal, await vault.ReadAsync(personalProfile.Id));
+        Assert.Equal(team, await vault.ReadAsync(teamProfile.Id));
+        Assert.Equal(2, (await repo.GetProfilesAsync()).Count);
+    }
+
+    [Fact]
+    public async Task Capture_TwoMembersOfOneWorkspace_GetSeparateProfiles_AndSwitchBothWays()
+    {
+        var (service, repo, live, vault, _) = await CreateServiceAsync();
+        var alice = AuthFor("ws-shared", "user-alice", "token-alice", "alice@example.com");
+        var bob = AuthFor("ws-shared", "user-bob", "token-bob", "bob@example.com");
+        await live.ReplaceAtomicAsync(alice, CancellationToken.None);
+        var aliceProfile = await service.CaptureCurrentAsync("Alice", "", "");
+        await live.ReplaceAtomicAsync(bob, CancellationToken.None);
+        var bobProfile = await service.CaptureCurrentAsync("Bob", "", "");
+
+        Assert.NotEqual(aliceProfile.Id, bobProfile.Id);
+        Assert.NotEqual(aliceProfile.Fingerprint, bobProfile.Fingerprint);
+        Assert.Equal(alice, await vault.ReadAsync(aliceProfile.Id));
+
+        Assert.True((await service.SwitchAsync(aliceProfile.Id, true)).Success);
+        Assert.Equal(alice, await live.ReadAsync());
+        Assert.True((await service.SwitchAsync(bobProfile.Id, true)).Success);
+        Assert.Equal(bob, await live.ReadAsync());
+        Assert.Equal(alice, await vault.ReadAsync(aliceProfile.Id));
+        Assert.Equal(bob, await vault.ReadAsync(bobProfile.Id));
+        _ = repo;
+    }
+
+    [Fact]
+    public async Task Switch_SavesTokensCodexRotatedWhileClosing()
+    {
+        var paths = Paths();
+        paths.EnsureDirectories();
+        var repo = new SqliteProfileRepository(paths);
+        await repo.InitializeAsync();
+        var vault = new FakeVault();
+        var live = new LiveAuthFileStore(paths);
+        var original = AuthFor("ws-a", "user-a", "token-a1", "a@example.com");
+        var rotated = AuthFor("ws-a", "user-a", "token-a2", "a@example.com");
+        var other = AuthFor("ws-b", "user-b", "token-b", "b@example.com");
+        var service = new AccountSwitchService(repo, vault, new JsonAuthSessionInspector(), live, new RotatingOnExitProcesses(live, rotated), new FakeBackup());
+        var now = DateTimeOffset.UtcNow;
+        var profileA = await AddProfileAsync(repo, vault, "A", "a@example.com", original, now);
+        var profileB = await AddProfileAsync(repo, vault, "B", "b@example.com", other, now);
+        await live.ReplaceAtomicAsync(original, CancellationToken.None);
+
+        Assert.True((await service.SwitchAsync(profileB.Id, true)).Success);
+
+        // The vault must hold the rotated tokens, not the copy read before Codex was closed.
+        Assert.Equal(rotated, await vault.ReadAsync(profileA.Id));
+    }
+
+    [Fact]
+    public async Task Switch_FromBackgroundThreads_DoesNotLeaveTheSwitchLockHeld()
+    {
+        var (service, repo, live, vault, _) = await CreateServiceAsync();
+        var now = DateTimeOffset.UtcNow;
+        var bytesA = AuthFor("ws-a", "user-a", "token-a", "a@example.com");
+        var bytesB = AuthFor("ws-b", "user-b", "token-b", "b@example.com");
+        var profileA = await AddProfileAsync(repo, vault, "A", "a@example.com", bytesA, now);
+        var profileB = await AddProfileAsync(repo, vault, "B", "b@example.com", bytesB, now);
+        await live.ReplaceAtomicAsync(bytesA, CancellationToken.None);
+
+        // Auto-Failover switches from the thread pool; each switch resumes on other threads.
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.True((await Task.Run(() => service.SwitchAsync(profileB.Id, true))).Success);
+            Assert.True((await Task.Run(() => service.SwitchAsync(profileA.Id, true))).Success);
+        }
+        Assert.Equal(bytesA, await live.ReadAsync());
+    }
+
+    [Fact]
+    public async Task RepairIdentities_FixesOldFingerprintFromOwnSavedSession_AndLeavesOthersAlone()
+    {
+        var (service, repo, _, vault, _) = await CreateServiceAsync();
+        var now = DateTimeOffset.UtcNow;
+        var bytes = AuthFor("ws-a", "user-a", "token-a", "a@example.com");
+        var legacy = await AddProfileAsync(repo, "Old", "a@example.com", "fingerprint-from-old-version", now);
+        await vault.SaveAsync(legacy.Id, bytes);
+        var foreign = await AddProfileAsync(repo, "Mismatch", "x@example.com", "another-old-fingerprint", now);
+        await vault.SaveAsync(foreign.Id, AuthFor("ws-z", "user-z", "token-z", "z@example.com"));
+
+        await service.RepairProfileIdentitiesAsync();
+
+        var repaired = (await repo.GetProfileAsync(legacy.Id))!;
+        Assert.Equal(new JsonAuthSessionInspector().Inspect(bytes).Fingerprint, repaired.Fingerprint);
+        Assert.Equal("another-old-fingerprint", (await repo.GetProfileAsync(foreign.Id))!.Fingerprint);
+        Assert.Equal(bytes, await vault.ReadAsync(legacy.Id));
+    }
+
+    [Fact]
+    public void Matcher_StampedProfile_IgnoresEditedEmail_ButRejectsAnotherUser()
+    {
+        var inspector = new JsonAuthSessionInspector();
+        var mine = inspector.Inspect(AuthFor("ws-shared", "user-1", "t1", "me@example.com"));
+        var colleague = inspector.Inspect(AuthFor("ws-shared", "user-2", "t2", "colleague@example.com"));
+        var now = DateTimeOffset.UtcNow;
+        var profile = CodexSessionMatcher.Stamp(new AccountProfile(Guid.NewGuid(), "Me", "renamed-by-user@example.com", "", "#000",
+            mine.Fingerprint, AccountStatus.Available, false, now, null, now, AccountProvider.Codex), mine);
+
+        Assert.True(CodexSessionMatcher.Matches(profile, mine));
+        Assert.False(CodexSessionMatcher.Matches(profile, colleague));
+    }
 }

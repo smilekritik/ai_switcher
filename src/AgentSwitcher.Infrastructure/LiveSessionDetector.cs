@@ -49,10 +49,18 @@ public sealed class LiveSessionDetector(
                 }
 
                 var email = desc.SuggestedEmail ?? "";
-                var fingerprint = desc.Fingerprint;
-                var matched = providerProfiles.FirstOrDefault(x =>
-                    x.Fingerprint == fingerprint ||
-                    (!string.IsNullOrWhiteSpace(email) && !string.IsNullOrWhiteSpace(x.Email) && string.Equals(x.Email, email, StringComparison.OrdinalIgnoreCase)));
+                // Same rule as switching and refresh: never match a Codex session by e-mail alone.
+                var matched = CodexSessionMatcher.Find(providerProfiles, desc);
+                string fingerprint;
+                try
+                {
+                    fingerprint = matched?.Fingerprint ?? CodexSessionMatcher.FingerprintForNewProfile(allProfiles, desc);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Indistinguishable from a saved workspace member: report it, but it cannot be saved separately.
+                    fingerprint = desc.Fingerprint;
+                }
 
                 var isMismatch = matched is not null
                     ? (activeProfile is null || matched.Id != activeProfile.Id)
@@ -260,6 +268,9 @@ public sealed class LiveSessionDetector(
                 ? detected.DisplayName
                 : (!string.IsNullOrWhiteSpace(detected.Email) ? detected.Email.Split('@')[0] : $"{detected.Provider} Account"));
 
+        if (detected.Provider == AccountProvider.Codex)
+            return await ImportCodexAsync(detected, name, customName, now, cancellationToken);
+
         AccountProfile profile;
         if (detected.MatchedProfile is not null)
         {
@@ -311,6 +322,37 @@ public sealed class LiveSessionDetector(
             await repository.SaveUsageAsync(detected.Usage with { ProfileId = profile.Id }, cancellationToken);
         }
 
+        await repository.AddHistoryAsync("live-import", profile.Id, $"{profile.Provider}: Imported live session \"{profile.DisplayName}\"", true, cancellationToken);
+        return profile with { IsActive = true, Status = AccountStatus.Active };
+    }
+
+    // Codex import re-checks the identity against the bytes being saved (the detection may be
+    // a few seconds old) and never re-points an existing profile at a different person.
+    private async Task<AccountProfile> ImportCodexAsync(DetectedLiveSession detected, string name, string? customName, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var session = inspector.Inspect(detected.SessionBytes!);
+        var all = await repository.GetProfilesAsync(cancellationToken);
+        var matched = CodexSessionMatcher.Find(all, session);
+        var profile = matched is not null
+            ? matched with
+            {
+                DisplayName = !string.IsNullOrWhiteSpace(customName) ? customName.Trim() : matched.DisplayName,
+                Email = string.IsNullOrWhiteSpace(matched.Email) ? session.SuggestedEmail ?? "" : matched.Email,
+                Status = AccountStatus.Active,
+                IsActive = true,
+                LastUsedAt = now,
+                UpdatedAt = now
+            }
+            : new AccountProfile(Guid.NewGuid(), name, session.SuggestedEmail ?? detected.Email, "",
+                PickColor(session.Fingerprint, AccountProvider.Codex), CodexSessionMatcher.FingerprintForNewProfile(all, session),
+                AccountStatus.Active, true, now, now, now, AccountProvider.Codex);
+        profile = CodexSessionMatcher.Stamp(profile, session);
+
+        await vault.SaveAsync(profile.Id, session.AuthBytes, cancellationToken);
+        await repository.UpsertProfileAsync(profile, cancellationToken);
+        await repository.SetActiveAsync(profile.Id, now, cancellationToken);
+        if (detected.Usage is not null && detected.Usage.Windows.Count > 0)
+            await repository.SaveUsageAsync(detected.Usage with { ProfileId = profile.Id }, cancellationToken);
         await repository.AddHistoryAsync("live-import", profile.Id, $"{profile.Provider}: Imported live session \"{profile.DisplayName}\"", true, cancellationToken);
         return profile with { IsActive = true, Status = AccountStatus.Active };
     }

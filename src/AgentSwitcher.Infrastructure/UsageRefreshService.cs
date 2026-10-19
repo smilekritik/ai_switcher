@@ -142,14 +142,18 @@ public sealed class UsageRefreshService(
                     try
                     {
                         var liveDesc = inspector.Inspect(liveBytes);
-                        var matches = liveDesc.Fingerprint == profile.Fingerprint ||
-                            (!string.IsNullOrWhiteSpace(liveDesc.SuggestedEmail) && !string.IsNullOrWhiteSpace(profile.Email) && string.Equals(liveDesc.SuggestedEmail, profile.Email, StringComparison.OrdinalIgnoreCase));
-                        if (matches)
+                        // Copy the live tokens into this profile's vault slot only when they are
+                        // provably the same person in the same workspace. An e-mail match alone
+                        // (personal plan vs. company seat) used to overwrite the saved account.
+                        if (CodexSessionMatcher.Matches(profile, liveDesc))
                         {
                             await vault.SaveAsync(profile.Id, liveBytes, cancellationToken);
-                            if (string.IsNullOrWhiteSpace(profile.Email) && !string.IsNullOrWhiteSpace(liveDesc.SuggestedEmail))
+                            var updated = CodexSessionMatcher.Stamp(profile, liveDesc);
+                            if (string.IsNullOrWhiteSpace(updated.Email) && !string.IsNullOrWhiteSpace(liveDesc.SuggestedEmail))
+                                updated = updated with { Email = liveDesc.SuggestedEmail };
+                            if (!ReferenceEquals(updated, profile))
                             {
-                                profile = profile with { Email = liveDesc.SuggestedEmail, UpdatedAt = DateTimeOffset.UtcNow };
+                                profile = updated with { UpdatedAt = DateTimeOffset.UtcNow };
                                 await repository.UpsertProfileAsync(profile, cancellationToken);
                             }
                             authBytes = liveBytes;
@@ -197,6 +201,11 @@ public sealed class UsageRefreshService(
                 AccountProvider.Antigravity => await antigravityProvider.FetchAsync(profile, authBytes, cancellationToken),
                 _ => await provider.FetchAsync(profile.Id, authBytes, cancellationToken)
             };
+            var isAuthFailure = !snapshot.Success && (snapshot.Message.Contains("повторный вход", StringComparison.OrdinalIgnoreCase) || snapshot.Message.Contains("login required", StringComparison.OrdinalIgnoreCase));
+            // See the auth-failure handling below: a saved Codex account's access token simply aged out.
+            var savedCodexTokenExpired = isAuthFailure && profile.Provider == AccountProvider.Codex && !profile.IsActive;
+            if (savedCodexTokenExpired)
+                snapshot = snapshot with { Message = "Токен доступа устарел — Codex обновит его при переключении на этот аккаунт. Показаны сохранённые данные." };
             if (!snapshot.Success)
             {
                 var cachedPrevious = profile.Provider == AccountProvider.Antigravity &&
@@ -236,7 +245,6 @@ public sealed class UsageRefreshService(
                 };
                 await repository.UpsertProfileAsync(profile, cancellationToken);
             }
-            var isAuthFailure = !snapshot.Success && (snapshot.Message.Contains("повторный вход", StringComparison.OrdinalIgnoreCase) || snapshot.Message.Contains("login required", StringComparison.OrdinalIgnoreCase));
             if (snapshot.Success)
             {
                 _authFailStreak.TryRemove(profile.Id, out _);
@@ -249,6 +257,16 @@ public sealed class UsageRefreshService(
                         UpdatedAt = DateTimeOffset.UtcNow
                     }, cancellationToken);
                 }
+            }
+            else if (savedCodexTokenExpired)
+            {
+                // A saved (not live) Codex account only has its last access token, which expires
+                // after some days while its refresh token stays valid; Codex renews it on the
+                // first start after switching. Marking it "Sign-in required" blocked switching to
+                // a perfectly good account, so keep it switchable and just show cached data.
+                _authFailStreak.TryRemove(profile.Id, out _);
+                if (profile.Status == AccountStatus.ReauthRequired)
+                    await repository.UpsertProfileAsync(profile with { Status = AccountStatus.Available, UpdatedAt = DateTimeOffset.UtcNow }, cancellationToken);
             }
             else if (isAuthFailure)
             {

@@ -540,7 +540,13 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
             switch (row.Profile.Provider)
             {
                 case AccountProvider.Codex:
-                    await _processes.LaunchLoginAsync();
+                    // Signing in rewrites auth.json, which may hold a different (working) account:
+                    // save it and close Codex first, exactly like adding an account.
+                    var prepared = await _switcher.PrepareNewLoginAsync();
+                    if (!prepared.Success)
+                        throw new InvalidOperationException(prepared.RequiresCurrentSessionCapture
+                            ? T("Текущая сессия Codex на ПК не сохранена. Сохраните её, прежде чем входить в другой аккаунт.", "The current Codex session on this PC is not saved. Save it before signing in to another account.")
+                            : prepared.Message);
                     _setStatusMessage?.Invoke(T(
                         "Завершите вход в Codex. После этого обновите лимиты.",
                         "Complete Codex sign-in, then refresh usage."));

@@ -141,6 +141,10 @@ public partial class App : System.Windows.Application
         var repository = _services.GetRequiredService<IProfileRepository>();
         await repository.InitializeAsync();
         await _services.GetRequiredService<INotificationSettingsRepository>().InitializeAsync();
+        // Before anything compares sessions: bring older Codex fingerprints in line with each
+        // profile's own saved session so no saved account is mistaken for an unknown one.
+        try { await _services.GetRequiredService<IAccountSwitchService>().RepairProfileIdentitiesAsync(); }
+        catch { /* best effort; switching repairs lazily as well */ }
         var apiConnectionService = _services.GetRequiredService<IApiConnectionService>();
         await apiConnectionService.InitializeAsync();
         L10n.Apply((await repository.GetSettingsAsync()).Language);

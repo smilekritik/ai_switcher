@@ -449,7 +449,11 @@ public sealed record SessionDescriptor(
     string Fingerprint,
     string AccountId,
     string? SuggestedEmail,
-    byte[] AuthBytes);
+    byte[] AuthBytes,
+    // Codex only: hash of account_id + user id (tells apart members of one workspace) and a
+    // short hash of the user id alone. Null when the tokens carry no user id.
+    string? UserFingerprint = null,
+    string? UserKey = null);
 
 public enum SwitchPhase
 {

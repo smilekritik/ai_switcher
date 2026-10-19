@@ -1139,13 +1139,10 @@ public partial class MainWindow : Window
                 var displayEmail = IdentityMasker.FormatEmail(known.Email, _viewModel.GeneralSettings.ShowFullEmailAddresses);
                 var accInfo = string.IsNullOrWhiteSpace(displayEmail) ? $"«{known.DisplayName}»" : $"«{known.DisplayName}» ({displayEmail})";
                 var msg = L10n.T(
-                    $"Текущая сессия {accInfo} уже сохранена в Agent Switcher.\n\nТекущая сессия будет сохранена перед началом входа в новый аккаунт.\n\nОткрыть вход в новый аккаунт Codex?",
-                    $"The current session {accInfo} is already saved in Agent Switcher.\n\nYour current session will be saved before the new sign-in flow starts.\n\nOpen sign-in for a new Codex account?");
+                    $"Текущая сессия {accInfo} уже сохранена в Agent Switcher.\n\nПеред входом в новый аккаунт Codex будет закрыт, а свежие токены текущего аккаунта сохранены.\n\nОткрыть вход в новый аккаунт Codex?",
+                    $"The current session {accInfo} is already saved in Agent Switcher.\n\nBefore the new sign-in, Codex is closed and the current account's latest tokens are saved.\n\nOpen sign-in for a new Codex account?");
                 if (!AppDialog.ShowConfirm(msg, "Codex", false, this))
                     return;
-                // `codex login` overwrites ~/.codex/auth.json. Persist the freshest live tokens into
-                // the vault first so the current account stays fully restorable afterwards.
-                try { await _viewModel.Switcher.CaptureCurrentAsync(known.DisplayName, known.Email, known.Note); } catch { }
             }
             else
             {
@@ -1153,7 +1150,19 @@ public partial class MainWindow : Window
                     return;
             }
             await _viewModel.ApiConnectionsVm.DeactivateApiAsync(target);
-            await _viewModel.Processes.LaunchLoginAsync();
+            // `codex login` overwrites ~/.codex/auth.json. PrepareNewLogin saves the current account's
+            // freshest tokens (after closing Codex, which could otherwise write rotated tokens back),
+            // keeps a backup, and refuses outright if the current session is not saved anywhere.
+            var prepared = await _viewModel.Switcher.PrepareNewLoginAsync();
+            if (!prepared.Success)
+            {
+                ShowError(prepared.RequiresCurrentSessionCapture
+                    ? L10n.T("Текущая сессия Codex ещё не сохранена. Сначала сохраните её («Добавить аккаунт» ещё раз), чтобы не потерять.", "The current Codex session is not saved yet. Save it first (click Add account again) so it is not lost.")
+                    : prepared.Message);
+                await _viewModel.ProviderAccounts.CheckLiveMismatchAsync();
+                return;
+            }
+            await _viewModel.ProviderAccounts.ReloadProfilesAsync();
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }

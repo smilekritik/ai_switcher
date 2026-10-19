@@ -23,7 +23,16 @@ public sealed class JsonAuthSessionInspector : IAuthSessionInspector
         var idToken = ReadString(tokens, "id_token") ?? ReadString(root, "id_token");
         var email = ReadClaim(idToken, "email") ?? ReadClaim(accessToken, "email");
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(accountId))).ToLowerInvariant();
-        return new SessionDescriptor(fingerprint, accountId, email, authBytes.ToArray());
+        // account_id is the workspace; the user id tells members of one workspace apart.
+        var userId = ReadClaim(idToken, "chatgpt_user_id") ?? ReadClaim(accessToken, "chatgpt_user_id")
+            ?? ReadClaim(idToken, "user_id") ?? ReadClaim(accessToken, "user_id");
+        string? userFingerprint = null, userKey = null;
+        if (!string.IsNullOrWhiteSpace(userId))
+        {
+            userFingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(accountId + "|" + userId))).ToLowerInvariant();
+            userKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("user|" + userId)))[..16].ToLowerInvariant();
+        }
+        return new SessionDescriptor(fingerprint, accountId, email, authBytes.ToArray(), userFingerprint, userKey);
     }
 
     private static string? ReadString(JsonElement element, string property) =>
