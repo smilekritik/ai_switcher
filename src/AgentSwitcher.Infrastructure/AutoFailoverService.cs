@@ -59,7 +59,7 @@ public sealed class AutoFailoverService(
             AccountProvider.Antigravity => settings.AutoFailoverAntigravity,
             _ => true
         };
-        if (!providerEnabled) return null;
+        if (!providerEnabled || !settings.IsTracked(provider)) return null;
 
         if (IsManualSwitchRunning?.Invoke() == true)
             return null;

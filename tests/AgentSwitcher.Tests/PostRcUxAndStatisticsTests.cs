@@ -21,7 +21,7 @@ public sealed class PostRcUxAndStatisticsTests : IDisposable
         L10n.Apply("English");
         Assert.Equal("Codex", L10n.Get("NavCodex"));
         Assert.Equal("Claude", L10n.Get("NavClaude"));
-        Assert.Equal("Antigravity", L10n.Get("NavAntigravity"));
+        Assert.Equal("Antigravity IDE", L10n.Get("NavAntigravity"));
         Assert.Equal("General", L10n.Get("SettingsGeneral"));
         Assert.Equal("Automation", L10n.Get("SettingsAutomation"));
         Assert.Equal("Notifications", L10n.Get("SettingsNotifications"));
@@ -32,7 +32,7 @@ public sealed class PostRcUxAndStatisticsTests : IDisposable
         L10n.Apply("Russian");
         Assert.Equal("Codex", L10n.Get("NavCodex"));
         Assert.Equal("Claude", L10n.Get("NavClaude"));
-        Assert.Equal("Antigravity", L10n.Get("NavAntigravity"));
+        Assert.Equal("Antigravity IDE", L10n.Get("NavAntigravity"));
         Assert.Equal("Общие", L10n.Get("SettingsGeneral"));
         Assert.Equal("Автоматизация", L10n.Get("SettingsAutomation"));
         Assert.Equal("Уведомления", L10n.Get("SettingsNotifications"));

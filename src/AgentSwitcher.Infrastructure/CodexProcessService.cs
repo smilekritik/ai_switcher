@@ -9,7 +9,12 @@ public sealed class CodexProcessService : ICodexProcessService
     private static readonly string[] ProcessNames = ["Codex", "ChatGPT"];
     private const string CodexAppId = "OpenAI.Codex_2p2nqsd0c76g0!App";
 
-    public bool IsRunning() => ProcessNames.Any(name => Process.GetProcessesByName(name).Length > 0);
+    public bool IsRunning()
+    {
+        var processes = ProcessNames.SelectMany(Process.GetProcessesByName).ToArray();
+        try { return processes.Length > 0; }
+        finally { foreach (var process in processes) process.Dispose(); }
+    }
     public bool IsOpen()
     {
         var processes = ProcessNames.SelectMany(Process.GetProcessesByName).ToArray();

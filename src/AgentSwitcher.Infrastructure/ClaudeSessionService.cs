@@ -25,7 +25,12 @@ public sealed class ClaudeSessionService(
     // blocks the UI thread the way Mutex.WaitOne(8s) did.
     private static readonly SemaphoreSlim SwitchGate = new(1, 1);
 
-    public bool IsRunning() => Process.GetProcessesByName("Claude").Length > 0;
+    public bool IsRunning()
+    {
+        var processes = Process.GetProcessesByName("Claude");
+        try { return processes.Length > 0; }
+        finally { foreach (var process in processes) process.Dispose(); }
+    }
     public bool IsOpen()
     {
         var processes = Process.GetProcessesByName("Claude");
@@ -33,7 +38,72 @@ public sealed class ClaudeSessionService(
         finally { foreach (var process in processes) process.Dispose(); }
     }
 
+    // InspectCurrentAsync is called on every UI reload, refresh cycle and live-session check, and
+    // building the bundle zips Claude Desktop's whole Local Storage / IndexedDB. Reuse the last
+    // result while none of the source files changed (path + size + write time).
+    private static readonly SemaphoreSlim InspectGate = new(1, 1);
+    private static string? _inspectStamp;
+    private static ClaudeSessionDescriptor? _inspectCached;
+
     public async Task<ClaudeSessionDescriptor?> InspectCurrentAsync(CancellationToken cancellationToken = default)
+    {
+        await InspectGate.WaitAsync(cancellationToken);
+        try
+        {
+            var stamp = ComputeSourceStamp();
+            if (stamp == _inspectStamp)
+                return _inspectCached is null ? null : _inspectCached with { BundleBytes = (byte[])_inspectCached.BundleBytes.Clone() };
+            var result = await InspectCurrentCoreAsync(cancellationToken);
+            // Only cache when the sources did not change while we were reading them.
+            if (ComputeSourceStamp() == stamp)
+            {
+                _inspectStamp = stamp;
+                _inspectCached = result is null ? null : result with { BundleBytes = (byte[])result.BundleBytes.Clone() };
+            }
+            else
+            {
+                _inspectStamp = null;
+                _inspectCached = null;
+            }
+            return result;
+        }
+        finally { InspectGate.Release(); }
+    }
+
+    private static void InvalidateInspectCache()
+    {
+        _inspectStamp = null;
+        _inspectCached = null;
+    }
+
+    private static string ComputeSourceStamp()
+    {
+        var sb = new StringBuilder();
+        void AddFile(string path)
+        {
+            var info = new FileInfo(path);
+            sb.Append(path).Append('|');
+            if (info.Exists) sb.Append(info.Length).Append('|').Append(info.LastWriteTimeUtc.Ticks);
+            sb.Append(';');
+        }
+        AddFile(CodeCredentials);
+        AddFile(ClaudeMetadata);
+        foreach (var relative in DesktopFiles) AddFile(DesktopPath(relative));
+        foreach (var relative in DesktopDirectories)
+        {
+            var directory = DesktopPath(relative);
+            if (!Directory.Exists(directory)) { sb.Append(directory).Append("|-;"); continue; }
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)) AddFile(file);
+            }
+            catch (IOException) { sb.Append(Guid.NewGuid()); }
+            catch (UnauthorizedAccessException) { sb.Append(Guid.NewGuid()); }
+        }
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
+
+    private async Task<ClaudeSessionDescriptor?> InspectCurrentCoreAsync(CancellationToken cancellationToken)
     {
         var hasCode = File.Exists(CodeCredentials);
         var hasDesktop = DesktopFiles.Any(x => File.Exists(DesktopPath(x))) || DesktopDirectories.Any(x => Directory.Exists(DesktopPath(x)));
@@ -257,6 +327,8 @@ public sealed class ClaudeSessionService(
                     JsonSerializer.Serialize(new { grant_type = "refresh_token", refresh_token = refreshToken, client_id = ClaudeCodeClientId }),
                     Encoding.UTF8, "application/json")
             };
+            // Without a Claude Code user agent the edge answers 403 and the token is never renewed.
+            request.Headers.UserAgent.ParseAdd(ClaudeUsageProvider.UserAgent);
             using var response = await Http.SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode) return false;
 
@@ -270,6 +342,12 @@ public sealed class ClaudeSessionService(
             oauth!["accessToken"] = newAccess;
             oauth["refreshToken"] = newRefresh;
             oauth["expiresAt"] = nowMs + expiresIn * 1000;
+
+            // Anthropic rotates refresh tokens. If Claude Code renewed the token while our request
+            // was in flight, its file already holds the newer pair: keep it rather than overwrite
+            // it with ours (one of the two would be signed out).
+            var latest = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllBytesAsync(CodeCredentials, cancellationToken));
+            if (latest?["claudeAiOauth"]?["refreshToken"]?.GetValue<string>() != refreshToken) return false;
 
             // Atomic write-back so a crash mid-write can't leave a truncated credentials file.
             var outBytes = Encoding.UTF8.GetBytes(node!.ToJsonString());
@@ -378,6 +456,7 @@ public sealed class ClaudeSessionService(
 
     private static async Task RestoreBundleAsync(byte[] bundle, CancellationToken ct)
     {
+        InvalidateInspectCache();
         var temp = Path.Combine(Path.GetTempPath(), "claude-switch-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try
@@ -414,7 +493,11 @@ public sealed class ClaudeSessionService(
             var oauth = Path.Combine(temp, "code", "oauth-account.json");
             if (File.Exists(oauth)) await MergeOauthAccountAsync(oauth, ct);
         }
-        finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, true);
+            InvalidateInspectCache();
+        }
     }
 
     private static async Task AddFileAsync(ZipArchive archive, string source, string name, CancellationToken ct)

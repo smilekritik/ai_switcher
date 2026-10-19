@@ -31,15 +31,17 @@ public sealed class UsageRefreshService(
         try
         {
             var profiles = await repository.GetProfilesAsync(cancellationToken);
-            var targets = includePaused
-                ? profiles
-                : profiles.Where(p => !p.IsPaused && p.Status != AccountStatus.Paused).ToList();
+            var settings = await repository.GetSettingsAsync(cancellationToken);
+            var targets = profiles
+                .Where(p => settings.IsTracked(p.Provider))
+                .Where(p => includePaused || (!p.IsPaused && p.Status != AccountStatus.Paused))
+                .ToList();
 
             var tasks = targets.Select(async profile =>
             {
                 try
                 {
-                    return await RefreshOneCoreAsync(profile.Id, cancellationToken);
+                    return await RefreshOneCoreAsync(profile.Id, settings, cancellationToken);
                 }
                 catch
                 {
@@ -60,17 +62,19 @@ public sealed class UsageRefreshService(
         await _refreshLock.WaitAsync(cancellationToken);
         try
         {
-            var result = await RefreshOneCoreAsync(profileId, cancellationToken);
+            var result = await RefreshOneCoreAsync(profileId, null, cancellationToken);
             Refreshed?.Invoke();
             return result;
         }
         finally { _refreshLock.Release(); }
     }
 
-    private async Task<UsageRefreshResult?> RefreshOneCoreAsync(Guid profileId, CancellationToken cancellationToken)
+    private async Task<UsageRefreshResult?> RefreshOneCoreAsync(Guid profileId, AppSettings? settings, CancellationToken cancellationToken)
     {
         var profile = await repository.GetProfileAsync(profileId, cancellationToken);
         if (profile is null) return null;
+        settings ??= await repository.GetSettingsAsync(cancellationToken);
+        if (!settings.IsTracked(profile.Provider)) return null;
         if (!profile.IsActive && !await vault.ExistsAsync(profile.Id, cancellationToken)) return null;
         var previous = await repository.GetLatestUsageAsync(profile.Id, cancellationToken);
         var previousStatus = profile.Status;
@@ -219,6 +223,19 @@ public sealed class UsageRefreshService(
             }
 
             await repository.SaveUsageAsync(snapshot, cancellationToken);
+
+            // Track the provider's saved-reset count on the profile so a newly granted reset can
+            // be detected (and shown) across refreshes and app restarts.
+            int? previousResetCredits = int.TryParse(Metadata(profile.Note, "reset_credits"), out var storedCredits) ? storedCredits : null;
+            if (snapshot.Success && snapshot.ResetCreditsAvailable is int resetCredits && resetCredits != previousResetCredits)
+            {
+                profile = profile with
+                {
+                    Note = AccountProfileExtensions.MergeMetadata(profile.Note, ("reset_credits", resetCredits.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+                    UpdatedAt = DateTimeOffset.UtcNow
+                };
+                await repository.UpsertProfileAsync(profile, cancellationToken);
+            }
             var isAuthFailure = !snapshot.Success && (snapshot.Message.Contains("повторный вход", StringComparison.OrdinalIgnoreCase) || snapshot.Message.Contains("login required", StringComparison.OrdinalIgnoreCase));
             if (snapshot.Success)
             {
@@ -242,8 +259,22 @@ public sealed class UsageRefreshService(
                     await repository.UpsertProfileAsync(profile with { Status = AccountStatus.ReauthRequired, UpdatedAt = DateTimeOffset.UtcNow }, cancellationToken);
             }
             var updatedProfile = await repository.GetProfileAsync(profile.Id, cancellationToken) ?? profile;
-            var result = new UsageRefreshResult(updatedProfile, previous, snapshot, previousStatus, updatedProfile.Status);
-            await notificationDispatcher.DispatchAsync(notificationDetector.Detect(result), cancellationToken);
+            var result = new UsageRefreshResult(updatedProfile, previous, snapshot, previousStatus, updatedProfile.Status, previousResetCredits);
+            var events = notificationDetector.Detect(result);
+            foreach (var evt in events)
+            {
+                // Free resets go to the activity log too, so they can be looked up later.
+                if (evt.Type == NotificationEventType.UnscheduledReset)
+                    await repository.AddHistoryAsync("free_reset", profile.Id,
+                        evt.Detail.Contains("credit-used", StringComparison.Ordinal)
+                            ? $"{profile.DisplayName}: saved reset redeemed ({evt.WindowKind} {evt.PreviousPercent:0}% → {evt.CurrentPercent:0}%)"
+                            : $"{profile.DisplayName}: unscheduled reset ({evt.WindowKind} {evt.PreviousPercent:0}% → {evt.CurrentPercent:0}%)",
+                        true, cancellationToken);
+                else if (evt.Type == NotificationEventType.ResetCreditAvailable)
+                    await repository.AddHistoryAsync("reset_credit", profile.Id, $"{profile.DisplayName}: saved resets available: {evt.Detail}", true, cancellationToken);
+            }
+            LocalNotificationFeed.Publish(events);
+            await notificationDispatcher.DispatchAsync(events, cancellationToken);
             return result;
         }
         finally { CryptographicOperations.ZeroMemory(authBytes); }

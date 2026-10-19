@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Language](https://img.shields.io/badge/Language-English%20%7C%20Русский-green)](#localization)
 
-**Agent Switcher** is a Windows desktop and system tray utility for saving and switching between accounts, monitoring quota limits, and executing automated failover across AI coding tools: **OpenAI Codex**, **Anthropic Claude** (Code & Desktop), **Google Antigravity**, and **Custom API Gateways**.
+**Agent Switcher** is a Windows desktop and system tray utility for saving and switching between accounts, monitoring quota limits, and executing automated failover across AI coding tools: **OpenAI Codex**, **Anthropic Claude** (Code & Desktop), **Google Antigravity IDE**, and **Custom API Gateways**.
 
 All credentials and sessions remain strictly on your local machine, encrypted with Windows DPAPI. Agent Switcher operates with zero telemetry and requires no central server or cloud backend.
 
@@ -12,7 +12,7 @@ All credentials and sessions remain strictly on your local machine, encrypted wi
 
 ## Supported Capabilities
 
-| Feature / Capability | OpenAI Codex | Anthropic Claude (Code & Desktop) | Google Antigravity |
+| Feature / Capability | OpenAI Codex | Anthropic Claude (Code & Desktop) | Google Antigravity IDE |
 | :--- | :---: | :---: | :---: |
 | **Profile & Session Management** | Supported | Supported | Supported |
 | **Live Session Reconciliation** | Supported | Supported | Supported |
@@ -58,9 +58,15 @@ All credentials and sessions remain strictly on your local machine, encrypted wi
 
 ### Notifications
 - **Event Alerts**: Instant notifications via Telegram or Discord for quota exhaustion (0%), warning thresholds, quota recovery, and re-authentication requirements.
+- **Scheduled vs. Unscheduled Resets**: Every refill of a quota window is classified. A refill at the announced reset time is a *scheduled reset*; a refill while the announced reset is still in the future is an *unscheduled (free) reset* — a provider-wide reset or a redeemed saved reset. Free resets are also written to the activity log.
+- **Codex Saved Resets**: Codex can grant "saved" rate-limit resets that you redeem on demand (the same credits as `/usage` in Codex). Agent Switcher reads how many are available, notifies you when a new one is granted, and shows a **Redeem reset** button on the account card. Claude does not expose an equivalent through its usage API.
+- **Windows Notifications**: Tray pop-ups for free resets, newly granted saved resets and (optionally) regular scheduled resets — no Telegram/Discord required.
 - **Quiet Hours**: Define daily quiet hours with an optional override for critical failover alerts.
 - **Periodic Summaries**: Automated status summaries dispatched at configurable intervals (every 1h, 2h, 4h, 6h, 12h, or 24h).
 - **Vaulted Secrets**: Bot tokens and webhook URLs are stored encrypted via DPAPI.
+
+### Provider Tracking
+- Tracking can be turned off per provider (Codex, Claude, Antigravity IDE) in **Settings → General → Provider tracking**. A disabled provider is ignored completely: no usage requests, no live-session checks, no Auto-Failover or notifications, and its tab and tray section are hidden. Saved accounts are kept.
 
 ### Data & History Export
 - **Quota History CSV**: Timestamped quota measurement points.
@@ -109,7 +115,7 @@ All credentials and sessions remain strictly on your local machine, encrypted wi
 1. Download the latest release binary from the **Releases** page.
 2. Launch `AgentSwitcher.exe`.
 3. Agent Switcher will appear in your system tray and open the main window.
-4. Click **Add Account** to capture your currently active sign-in session for Codex, Claude, or Antigravity.
+4. Click **Add Account** to capture your currently active sign-in session for Codex, Claude, or Antigravity IDE.
 
 ---
 
@@ -158,7 +164,7 @@ You can also use the PowerShell build script:
 
 - **Windows Only**: Built natively for Windows utilizing WPF, WinForms NotifyIcon interop, and Windows DPAPI.
 - **Antigravity Live Monitoring**: Live quota retrieval for Google Antigravity requires the local Antigravity IDE to be running (queries the local language server process). When the IDE is closed, the latest cached snapshot with timestamp is displayed.
-- **Conversation Continuation**: CLI continuation is experimental for Codex and Claude CLI, and unsupported for Antigravity.
+- **Conversation Continuation**: CLI continuation is experimental for Codex and Claude CLI, and unsupported for Antigravity IDE.
 - **Free Accounts**: Free tier accounts are excluded from automatic recommendations and Auto-Failover targets.
 - **Burn-Rate Forecasting**: Requires recorded active consumption intervals; newly added accounts display `Not enough data` until sufficient evidence is gathered.
 

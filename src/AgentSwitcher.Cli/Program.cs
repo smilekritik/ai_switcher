@@ -357,7 +357,7 @@ public static class Program
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
         Console.WriteLine("AgentSwitcher CLI (as.exe)");
-        Console.WriteLine("Fast terminal account switcher and status monitor for Codex, Claude, and Antigravity.\n");
+        Console.WriteLine("Fast terminal account switcher and status monitor for Codex, Claude, and Antigravity IDE.\n");
         Console.ResetColor();
 
         Console.WriteLine("USAGE:");

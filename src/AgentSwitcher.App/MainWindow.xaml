@@ -120,6 +120,14 @@
                                 </StackPanel>
                             </DockPanel>
                         </Border>
+
+                        <!-- Codex saved resets that can be redeemed on demand -->
+                        <Border Background="#221834" BorderBrush="#4A2E73" BorderThickness="1" CornerRadius="6" Padding="12,7" Margin="0,8,16,0" VerticalAlignment="Center" HorizontalAlignment="Stretch" Visibility="{Binding HasResetCredits, Converter={StaticResource BoolToVisibility}}">
+                            <DockPanel LastChildFill="True">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Height="28" Padding="12,0" Margin="12,0,0,0" VerticalAlignment="Center" Content="{Binding RedeemResetText}" Click="RedeemResetCredit_Click" ToolTip="{Binding RedeemResetTooltip}" AutomationProperties.Name="{Binding RedeemResetText}"/>
+                                <TextBlock Text="{Binding ResetCreditsText}" Foreground="#C084FC" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap" ToolTip="{Binding RedeemResetTooltip}"/>
+                            </DockPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- Actions Column -->
@@ -593,7 +601,7 @@
                                             <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
                                                 <Path Fill="#4285F4" Stretch="Uniform" Data="M12,2L14.4,9.6L22,12L14.4,14.4L12,22L9.6,14.4L2,12L9.6,9.6L12,2Z"/>
                                             </Viewbox>
-                                            <TextBlock Text="Antigravity" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Antigravity IDE" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </RadioButton>
                                 </StackPanel>
@@ -1046,6 +1054,14 @@
                         </StackPanel></Border>
 
                         <Border Style="{StaticResource SettingsSection}"><StackPanel>
+                            <TextBlock Text="{Binding TrackingSettingsTitle}" Style="{StaticResource SectionTitle}"/>
+                            <TextBlock Text="{Binding TrackingSettingsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,14"/>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrackCodex}" Click="TrackingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrackCodexText}"><TextBlock Text="{Binding TrackCodexText}" FontWeight="SemiBold"/></CheckBox>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrackClaude}" Click="TrackingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrackClaudeText}"><TextBlock Text="{Binding TrackClaudeText}" FontWeight="SemiBold"/></CheckBox>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrackAntigravity}" Click="TrackingChanged_Click" AutomationProperties.Name="{Binding TrackAntigravityText}"><TextBlock Text="{Binding TrackAntigravityText}" FontWeight="SemiBold"/></CheckBox>
+                        </StackPanel></Border>
+
+                        <Border Style="{StaticResource SettingsSection}"><StackPanel>
                             <TextBlock Text="{Binding TraySettingsText}" Style="{StaticResource SectionTitle}"/>
                             <TextBlock Text="{Binding TraySettingsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,14"/>
                             <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrayShowCodex}" Click="SettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrayCodexText}"><TextBlock Text="{Binding TrayCodexText}" FontWeight="SemiBold"/></CheckBox>
@@ -1178,7 +1194,7 @@
                                         </CheckBox>
                                         <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding ContinueConversationAntigravity}" IsEnabled="False" Margin="0,0,16,6">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="Antigravity" FontWeight="Medium" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Antigravity IDE" FontWeight="Medium" VerticalAlignment="Center"/>
                                                 <TextBlock Text="{Binding AntigravityContinuationStatusText}" Style="{StaticResource Caption}" Margin="6,0,0,0" Foreground="{DynamicResource SecondaryTextBrush}"/>
                                             </StackPanel>
                                         </CheckBox>
@@ -1195,6 +1211,17 @@
                     <ScrollViewer DataContext="{Binding Notifications}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Padding="0,20,10,0">
                         <StackPanel MaxWidth="760" HorizontalAlignment="Stretch">
                             <TextBlock Text="{Binding NotificationsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+                            <!-- Desktop (tray) notifications about limit resets -->
+                            <Border Style="{StaticResource SettingsSection}" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding DesktopNotificationsTitle}" Style="{StaticResource SectionTitle}"/>
+                                    <TextBlock Text="{Binding DesktopNotificationsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,14"/>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyUnscheduledReset}" Click="SettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding DesktopNotifyUnscheduledResetText}"><TextBlock Text="{Binding DesktopNotifyUnscheduledResetText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyResetCredit}" Click="SettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding DesktopNotifyResetCreditText}"><TextBlock Text="{Binding DesktopNotifyResetCreditText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyScheduledReset}" Click="SettingChanged_Click" AutomationProperties.Name="{Binding DesktopNotifyScheduledResetText}"><TextBlock Text="{Binding DesktopNotifyScheduledResetText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                </StackPanel>
+                            </Border>
 
                             <!-- Quiet Hours Section -->
                             <Border Style="{StaticResource SettingsSection}" Margin="0,0,0,16" DataContext="{Binding DataContext.Automation, RelativeSource={RelativeSource AncestorType=Window}}">

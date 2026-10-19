@@ -526,10 +526,10 @@ public sealed class LiveSessionMismatchTests : IDisposable
     [Theory]
     [InlineData(AccountProvider.Codex, "English", "No Codex accounts saved yet", "Sign in to a Codex account and save the session to switch back to it later.")]
     [InlineData(AccountProvider.Claude, "English", "No Claude accounts saved yet", "Sign in to a Claude account and save the session to switch back to it later.")]
-    [InlineData(AccountProvider.Antigravity, "English", "No Antigravity accounts saved yet", "Sign in to an Antigravity account and save the session to switch back to it later.")]
+    [InlineData(AccountProvider.Antigravity, "English", "No Antigravity IDE accounts saved yet", "Sign in to an Antigravity IDE account and save the session to switch back to it later.")]
     [InlineData(AccountProvider.Codex, "Russian", "Сохранённых аккаунтов Codex пока нет", "Войдите в аккаунт Codex и сохраните сессию, чтобы переключаться на неё позже.")]
     [InlineData(AccountProvider.Claude, "Russian", "Сохранённых аккаунтов Claude пока нет", "Войдите в аккаунт Claude и сохраните сессию, чтобы переключаться на неё позже.")]
-    [InlineData(AccountProvider.Antigravity, "Russian", "Сохранённых аккаунтов Antigravity пока нет", "Войдите в аккаунт Antigravity и сохраните сессию, чтобы переключаться на неё позже.")]
+    [InlineData(AccountProvider.Antigravity, "Russian", "Сохранённых аккаунтов Antigravity IDE пока нет", "Войдите в аккаунт Antigravity IDE и сохраните сессию, чтобы переключаться на неё позже.")]
     public void EmptyState_StateA_NoProfilesNoLiveSession_ProducesProviderSpecificCopy(
         AccountProvider provider, string language, string expectedTitle, string expectedHelp)
     {

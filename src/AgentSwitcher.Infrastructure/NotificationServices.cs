@@ -16,9 +16,29 @@ public sealed class NotificationEventDetector : INotificationEventDetector
 
     public IReadOnlyList<NotificationEvent> Detect(UsageRefreshResult refresh)
     {
-        if (!_initialized.TryAdd(refresh.Profile.Id, true)) return DetectTransitions(refresh);
-        _failures[refresh.Profile.Id] = refresh.Current?.Success == false ? 1 : 0;
-        return [];
+        // The saved-reset count is persisted on the profile, so a reset granted while the app
+        // was closed is still reported on the first refresh after start.
+        var creditEvent = DetectResetCredit(refresh);
+        IReadOnlyList<NotificationEvent> events;
+        if (!_initialized.TryAdd(refresh.Profile.Id, true)) events = DetectTransitions(refresh);
+        else
+        {
+            _failures[refresh.Profile.Id] = refresh.Current?.Success == false ? 1 : 0;
+            events = [];
+        }
+        return creditEvent is null ? events : [.. events, creditEvent];
+    }
+
+    private static NotificationEvent? DetectResetCredit(UsageRefreshResult refresh)
+    {
+        if (refresh.Current is not { Success: true, ResetCreditsAvailable: int available }) return null;
+        var before = refresh.PreviousResetCredits ?? 0;
+        if (available <= before) return null;
+        var now = refresh.Current.FetchedAt;
+        return new NotificationEvent(NotificationEventType.ResetCreditAvailable,
+            $"{refresh.Profile.Id:N}:reset-credit:{available}:{now.UtcTicks}", refresh.Profile.Id,
+            refresh.Profile.Provider.ToString(), refresh.Profile.DisplayName, "", before, available, null, now,
+            available.ToString(CultureInfo.InvariantCulture));
     }
 
     public NotificationEvent? DetectAccountSwitch(AccountProfile profile, DateTimeOffset occurredAt) => new(
@@ -79,16 +99,32 @@ public sealed class NotificationEventDetector : INotificationEventDetector
             events.Add(Create(refresh.Profile, NotificationEventType.RefreshFailures, now, detail: "refresh-restored"));
 
         if (refresh.Previous?.Success != true) return events;
+        // A provider-wide reset refills several windows at once; report it once per refresh.
+        var resetWindows = new List<(QuotaResetKind Kind, QuotaWindow Previous, QuotaWindow Current)>();
         foreach (var current in refresh.Current.Windows.Where(x => x.Source == QuotaSource.Automatic && x.PercentLeft is not null))
         {
             var previous = refresh.Previous.Windows.FirstOrDefault(x => WindowKey(x) == WindowKey(current) && x.PercentLeft is not null);
             if (previous?.PercentLeft is not double before || current.PercentLeft is not double after) continue;
+            var resetKind = QuotaResetClassifier.Classify(previous, current, now);
+            if (resetKind != QuotaResetKind.None) resetWindows.Add((resetKind, previous, current));
             if (before > 30 && after is > 0 and <= 30)
                 events.Add(Create(refresh.Profile, NotificationEventType.QuotaLow, now, current, before, after));
             if (before > 0 && after <= 0)
                 events.Add(Create(refresh.Profile, NotificationEventType.QuotaExhausted, now, current, before, after));
             if (before <= 0 && after > 0)
                 events.Add(Create(refresh.Profile, NotificationEventType.QuotaRecovered, now, current, before, after));
+        }
+        foreach (var group in resetWindows.GroupBy(x => x.Kind))
+        {
+            var first = group.First();
+            var type = group.Key == QuotaResetKind.Unscheduled ? NotificationEventType.UnscheduledReset : NotificationEventType.ScheduledReset;
+            // For a free reset, say whether it came from redeeming a saved reset.
+            var creditUsed = group.Key == QuotaResetKind.Unscheduled &&
+                refresh.PreviousResetCredits is int creditsBefore && refresh.Current.ResetCreditsAvailable is int creditsAfter && creditsAfter < creditsBefore;
+            var detail = string.Join(",", group.Select(x => x.Current.Kind)) + (creditUsed ? ";credit-used" : "");
+            var evt = Create(refresh.Profile, type, now, first.Current, first.Previous.PercentLeft, first.Current.PercentLeft, detail);
+            // Keep the announced reset time that was skipped, so the message can say how early it came.
+            events.Add(type == NotificationEventType.UnscheduledReset ? evt with { ResetAt = first.Previous.ResetAt } : evt);
         }
         return events;
     }
@@ -352,6 +388,7 @@ public sealed class NotificationDispatcher(
 
     private static bool IsAllowedByTray(NotificationEvent n, AppSettings appSettings)
     {
+        if (Enum.TryParse<AccountProvider>(n.Provider, true, out var provider) && !appSettings.IsTracked(provider)) return false;
         if (string.Equals(n.Provider, "Codex", StringComparison.OrdinalIgnoreCase) && !appSettings.TrayShowCodex) return false;
         if (string.Equals(n.Provider, "Claude", StringComparison.OrdinalIgnoreCase) && !appSettings.TrayShowClaude) return false;
         if (string.Equals(n.Provider, "Antigravity", StringComparison.OrdinalIgnoreCase))
@@ -602,7 +639,7 @@ public sealed class NotificationDispatcher(
         !(settings.Channel == NotificationChannelKind.Discord && settings.DiscordMode == DiscordDeliveryMode.BotToken && string.IsNullOrWhiteSpace(settings.Destination));
 }
 
-internal static class NotificationMessageFormatter
+public static class NotificationMessageFormatter
 {
     public static string Format(NotificationEvent value, bool english, int maxLength)
     {
@@ -619,6 +656,11 @@ internal static class NotificationMessageFormatter
             NotificationEventType.RefreshFailures => english ? "⚠ Usage refresh failed" : "⚠ Не удалось обновить лимиты",
             NotificationEventType.ApiBudgetExhausted => english ? "⛔ API budget exhausted" : "⛔ API-бюджет исчерпан",
             NotificationEventType.ApiBudgetRecovered => english ? "✅ API budget restored" : "✅ API-бюджет восстановлен",
+            NotificationEventType.ScheduledReset => english ? "🔄 Scheduled reset" : "🔄 Плановый ресет лимитов",
+            NotificationEventType.UnscheduledReset when value.Detail.Contains("credit-used", StringComparison.Ordinal) =>
+                english ? "🎁 Saved reset redeemed" : "🎁 Использован сохранённый ресет",
+            NotificationEventType.UnscheduledReset => english ? "🎁 Unscheduled (free) reset" : "🎁 Внеплановый (бесплатный) ресет",
+            NotificationEventType.ResetCreditAvailable => english ? "🎟 Free reset available to redeem" : "🎟 Доступен бесплатный ресет",
             _ => english ? "Agent Switcher notification" : "Уведомление Agent Switcher"
         };
 
@@ -626,7 +668,7 @@ internal static class NotificationMessageFormatter
         var lines = new List<string>
         {
             title,
-            $"{value.Provider} · {Clean(value.ProfileName)}"
+            $"{ProviderDisplay.Name(value.Provider)} · {Clean(value.ProfileName)}"
         };
 
         if (!string.IsNullOrWhiteSpace(windowLabel))
@@ -649,7 +691,20 @@ internal static class NotificationMessageFormatter
             lines.Add($"  {prev}% → {curr}%");
         }
 
-        if (value.ResetAt is not null)
+        if (value.Type == NotificationEventType.ResetCreditAvailable)
+        {
+            lines.Add("  " + (english
+                ? $"Saved resets ready: {value.Detail}. Redeem in Agent Switcher (account card) or with /usage in Codex."
+                : $"Сохранённых ресетов: {value.Detail}. Активировать можно в Agent Switcher (кнопка в карточке аккаунта) или командой /usage в Codex."));
+        }
+        else if (value.Type == NotificationEventType.UnscheduledReset && value.ResetAt is not null)
+        {
+            var early = value.ResetAt.Value - value.OccurredAt;
+            lines.Add("  " + (english
+                ? $"came {FormatSpan(early, english)} before the regular reset"
+                : $"на {FormatSpan(early, english)} раньше планового сброса"));
+        }
+        else if (value.ResetAt is not null)
         {
             var relative = NotificationStatusFormatter.FormatRelative(value.ResetAt.Value, english);
             lines.Add("  " + (english ? "reset " : "сброс ") + relative);
@@ -662,6 +717,14 @@ internal static class NotificationMessageFormatter
 
     private static string Clean(string value) => value.Replace("@everyone", "everyone", StringComparison.OrdinalIgnoreCase)
         .Replace("@here", "here", StringComparison.OrdinalIgnoreCase).Replace('\r', ' ').Replace('\n', ' ').Trim();
+
+    private static string FormatSpan(TimeSpan span, bool english)
+    {
+        if (span < TimeSpan.Zero) span = TimeSpan.Zero;
+        if (span.TotalDays >= 1) return english ? $"{(int)span.TotalDays}d {span.Hours}h" : $"{(int)span.TotalDays}д {span.Hours}ч";
+        if (span.TotalHours >= 1) return english ? $"{(int)span.TotalHours}h {span.Minutes}m" : $"{(int)span.TotalHours}ч {span.Minutes}м";
+        return english ? $"{Math.Max(1, span.Minutes)}m" : $"{Math.Max(1, span.Minutes)}м";
+    }
 
     private static string ShortWindow(string kind, bool english) => kind.ToLowerInvariant() switch
     {
@@ -693,6 +756,7 @@ public static class NotificationStatusFormatter
         var lines = new List<string> { "Agent Switcher" };
         foreach (var provider in new[] { AccountProvider.Codex, AccountProvider.Claude, AccountProvider.Antigravity })
         {
+            if (!settings.IsTracked(provider)) continue;
             if (provider == AccountProvider.Codex && !settings.TrayShowCodex) continue;
             if (provider == AccountProvider.Claude && !settings.TrayShowClaude) continue;
             if (provider == AccountProvider.Antigravity && !settings.TrayShowAntigravity) continue;

@@ -172,7 +172,7 @@ public sealed partial class AdvancedSettingsViewModel : ObservableObject
         sb.AppendLine($"Total Profiles: {profiles.Count}");
         sb.AppendLine($"Codex: {profiles.Count(p => p.Provider == AccountProvider.Codex)}");
         sb.AppendLine($"Claude: {profiles.Count(p => p.Provider == AccountProvider.Claude)}");
-        sb.AppendLine($"Antigravity: {profiles.Count(p => p.Provider == AccountProvider.Antigravity)}");
+        sb.AppendLine($"Antigravity IDE: {profiles.Count(p => p.Provider == AccountProvider.Antigravity)}");
         sb.AppendLine($"Active Profile: {profiles.FirstOrDefault(p => p.IsActive)?.DisplayName ?? "None"}");
         sb.AppendLine($"Paused Profiles: {profiles.Count(p => p.IsPaused)}");
         sb.AppendLine($"Excluded from Auto-Failover: {profiles.Count(p => p.IsExcludedFromAutoFailover())}");

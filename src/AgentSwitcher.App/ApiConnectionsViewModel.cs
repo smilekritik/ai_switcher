@@ -122,7 +122,7 @@ public sealed partial class ApiConnectionsViewModel : ObservableObject
     }
 
     public string ApiTitle => T("API-шлюзы", "API gateways");
-    public string ApiSubtitle => T("Неофициальные и универсальные подключения для Codex, Claude и Antigravity", "Unofficial and universal connections for Codex, Claude, and Antigravity");
+    public string ApiSubtitle => T("Неофициальные и универсальные подключения для Codex, Claude и Antigravity IDE", "Unofficial and universal connections for Codex, Claude, and Antigravity IDE");
 
     public async Task ReloadApiConnectionsAsync()
     {
@@ -303,7 +303,7 @@ public sealed partial class ApiConnectionsViewModel : ObservableObject
         if (targets.HasFlag(ApiTarget.Antigravity))
         {
             if (_antigravity.IsRunning()) await _antigravity.StopAsync();
-            if (_antigravity.IsRunning()) throw new InvalidOperationException(T("Не удалось закрыть Antigravity. API не применён.", "Could not close Antigravity. API was not applied."));
+            if (_antigravity.IsRunning()) throw new InvalidOperationException(T("Не удалось закрыть Antigravity IDE. API не применён.", "Could not close Antigravity IDE. API was not applied."));
         }
     }
 
@@ -355,16 +355,16 @@ public sealed partial class ApiConnectionsViewModel : ObservableObject
 
     public async Task RefreshAllGatewaysAsync()
     {
-        var apiProfiles = await _apiConnections.GetAllAsync();
-        if (apiProfiles.Count > 0)
+        var refreshed = await Task.Run(async () =>
         {
-            var apiTasks = apiProfiles.Select(async p =>
+            var apiProfiles = await _apiConnections.GetAllAsync();
+            await Task.WhenAll(apiProfiles.Select(async p =>
             {
                 try { await _apiConnections.RefreshUsageAsync(p.Id); } catch { }
-            });
-            await Task.WhenAll(apiTasks);
-            await ReloadApiConnectionsAsync();
-        }
+            }));
+            return apiProfiles.Count > 0;
+        });
+        if (refreshed) await ReloadApiConnectionsAsync();
     }
 
     public void NotifyLanguageChanged()

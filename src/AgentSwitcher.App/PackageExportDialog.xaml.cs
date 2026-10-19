@@ -14,7 +14,7 @@ public partial class PackageExportDialog : Window
     {
         private bool _isSelected;
         public AccountProfile Profile { get; }
-        public string ProviderText => Profile.Provider.ToString();
+        public string ProviderText => ProviderDisplay.Name(Profile.Provider);
         public string DisplayName => Profile.DisplayName;
         public string MaskedEmail { get; }
 

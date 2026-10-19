@@ -111,10 +111,10 @@ public sealed class CodexSwitchSafetyTests : IDisposable
     [Fact]
     public async Task CaptureCurrent_UpdatesStaleFingerprint_SoNextSwitchRecognizesSession()
     {
-        var (service, repo, live, vault, inspector) = await CreateServiceAsync();
+        var (service, repo, live, vault, _) = await CreateServiceAsync();
         var now = DateTimeOffset.UtcNow;
         var liveBytes = AuthWithEmail("account-a", "token-a", "a@example.com");
-        var liveFingerprint = inspector.Inspect(liveBytes).Fingerprint;
+        var liveFingerprint = new JsonAuthSessionInspector().Inspect(liveBytes).Fingerprint;
         // Row exists for the same e-mail but with an outdated fingerprint (legacy state).
         var stale = new AccountProfile(Guid.NewGuid(), "Acc A", "a@example.com", "", "#2F80ED",
             "stale-fingerprint", AccountStatus.Available, false, now, null, now, AccountProvider.Codex);

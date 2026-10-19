@@ -116,7 +116,9 @@ public partial class App : System.Windows.Application
         services.AddSingleton<IMigrationService, LegacyMigrationService>();
         services.AddSingleton<ICredentialStoreConfigurator, CredentialStoreConfigurator>();
         services.AddSingleton(new HttpClient { Timeout = TimeSpan.FromSeconds(12) });
-        services.AddSingleton<IUsageProvider, CodexUsageProvider>();
+        services.AddSingleton<CodexUsageProvider>();
+        services.AddSingleton<IUsageProvider>(sp => sp.GetRequiredService<CodexUsageProvider>());
+        services.AddSingleton<ICodexResetCreditService>(sp => sp.GetRequiredService<CodexUsageProvider>());
         services.AddSingleton<IClaudeUsageProvider, ClaudeUsageProvider>();
         services.AddSingleton<IAntigravityUsageProvider, AntigravityUsageProvider>();
         services.AddSingleton<INotificationSettingsRepository, SqliteNotificationSettingsRepository>();
@@ -179,6 +181,9 @@ public partial class App : System.Windows.Application
         {
             window.ShowInTaskbar = false;
             window.Hide();
+            _ = window.EnsureInitializedAsync().ContinueWith(
+                t => _ = WriteErrorAsync("startup-error.log", t.Exception!.GetBaseException()),
+                TaskContinuationOptions.OnlyOnFaulted);
         }
         else
         {

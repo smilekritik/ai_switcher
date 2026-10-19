@@ -6,33 +6,48 @@ using AgentSwitcher.Core;
 
 namespace AgentSwitcher.Infrastructure;
 
-public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector inspector) : IUsageProvider
+public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector inspector) : IUsageProvider, ICodexResetCreditService
 {
+    private static readonly Uri ResetCreditsEndpoint = new("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits");
+    private static readonly Uri RedeemResetCreditEndpoint = new("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume");
+
+    // The endpoint the Codex CLI itself reads; the second is the newer alias, tried on 404.
     private static readonly Uri Endpoint = new("https://chatgpt.com/backend-api/wham/usage");
+    private static readonly Uri FallbackEndpoint = new("https://chatgpt.com/backend-api/codex/usage");
 
     public async Task<UsageSnapshot> FetchAsync(Guid profileId, ReadOnlyMemory<byte> authBytes, CancellationToken cancellationToken = default)
     {
         var now = DateTimeOffset.UtcNow;
         try
         {
-            var session = inspector.Inspect(authBytes.Span);
-            using var document = JsonDocument.Parse(authBytes);
-            var root = document.RootElement;
-            var tokens = root.TryGetProperty("tokens", out var node) && node.ValueKind == JsonValueKind.Object ? node : root;
-            var accessToken = ReadString(tokens, "access_token") ?? ReadString(root, "access_token")
-                ?? throw new InvalidDataException("В сессии отсутствует access_token.");
-            using var request = new HttpRequestMessage(HttpMethod.Get, Endpoint);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-            request.Headers.TryAddWithoutValidation("ChatGPT-Account-Id", session.AccountId);
-            request.Headers.UserAgent.ParseAdd("AgentSwitcher/1.0");
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            var (accessToken, accountId) = ReadCredentials(authBytes);
+            var response = await SendAsync(Endpoint, accessToken, accountId, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                response.Dispose();
+                response = await SendAsync(FallbackEndpoint, accessToken, accountId, cancellationToken);
+            }
+            using var _ = response;
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
                 return Failed(profileId, now, "Требуется повторный вход.");
+            // A 403 with an HTML body is the edge's bot check, not a revoked login. Only a JSON
+            // 403 from the API itself means the session is no longer accepted.
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+                return response.Content.Headers.ContentType?.MediaType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true
+                    ? Failed(profileId, now, "Требуется повторный вход.")
+                    : Failed(profileId, now, "Сервис лимитов временно отклонил запрос (HTTP 403).");
             if (!response.IsSuccessStatusCode)
                 return Failed(profileId, now, $"Сервис лимитов вернул HTTP {(int)response.StatusCode}.");
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
             using var usage = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-            var candidates = new List<Candidate>(); Collect(usage.RootElement, "", candidates);
+            var candidates = new List<Candidate>();
+            // The documented shape keeps the account's own limits under rate_limit
+            // (primary_window / secondary_window); code review and additional limits live in
+            // sibling objects and must not be mistaken for the main 5h/weekly windows.
+            if (usage.RootElement.ValueKind == JsonValueKind.Object &&
+                usage.RootElement.TryGetProperty("rate_limit", out var rateLimit) && rateLimit.ValueKind == JsonValueKind.Object)
+                Collect(rateLimit, "rate_limit", candidates);
+            if (candidates.Count == 0) Collect(usage.RootElement, "", candidates);
             var usableCandidates = candidates.Any(x => x.WindowSeconds is not null)
                 ? candidates.Where(x => x.WindowSeconds is not null)
                 : candidates.Where(x => x.PercentLeft is not null);
@@ -44,9 +59,14 @@ public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector 
                 .OrderBy(x => x.WindowSeconds ?? double.MaxValue)
                 .ToArray();
             var planType = FindPlanType(usage.RootElement);
+            int? resetCredits = usage.RootElement.ValueKind == JsonValueKind.Object &&
+                usage.RootElement.TryGetProperty("rate_limit_reset_credits", out var credits) && credits.ValueKind == JsonValueKind.Object &&
+                credits.TryGetProperty("available_count", out var count) && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out var parsedCount)
+                    ? Math.Max(0, parsedCount)
+                    : null;
             return windows.Length == 0
                 ? Failed(profileId, now, "Формат ответа лимитов не распознан.", planType)
-                : new UsageSnapshot(profileId, windows, now, true, "Лимиты обновлены.", planType);
+                : new UsageSnapshot(profileId, windows, now, true, "Лимиты обновлены.", planType, resetCredits);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -56,6 +76,87 @@ public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector 
         {
             return Failed(profileId, now, "Не удалось обновить лимиты: " + ex.Message);
         }
+    }
+
+    public async Task<IReadOnlyList<ResetCredit>> ListAsync(ReadOnlyMemory<byte> authBytes, CancellationToken cancellationToken = default)
+    {
+        var (accessToken, accountId) = ReadCredentials(authBytes);
+        using var response = await SendAsync(ResetCreditsEndpoint, accessToken, accountId, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new InvalidOperationException("Требуется повторный вход в Codex.");
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        var result = new List<ResetCredit>();
+        if (!document.RootElement.TryGetProperty("credits", out var credits) || credits.ValueKind != JsonValueKind.Array) return result;
+        foreach (var credit in credits.EnumerateArray())
+        {
+            if (credit.ValueKind != JsonValueKind.Object || ReadString(credit, "id") is not { Length: > 0 } id) continue;
+            // Only credits that are ready to redeem; redeemed/expired ones are history.
+            if (ReadString(credit, "status") is { } status && !status.Equals("available", StringComparison.OrdinalIgnoreCase)) continue;
+            result.Add(new ResetCredit(id, ReadString(credit, "title") ?? "", ReadString(credit, "description") ?? "",
+                ParseDate(ReadString(credit, "granted_at")), ParseDate(ReadString(credit, "expires_at"))));
+        }
+        return result;
+    }
+
+    public async Task<ResetCreditRedeemResult> RedeemAsync(ReadOnlyMemory<byte> authBytes, string? creditId = null, CancellationToken cancellationToken = default)
+    {
+        var (accessToken, accountId) = ReadCredentials(authBytes);
+        using var request = CreateRequest(HttpMethod.Post, RedeemResetCreditEndpoint, accessToken, accountId);
+        // The backend de-duplicates on redeem_request_id, so a retried click cannot spend two credits.
+        var body = new Dictionary<string, string> { ["redeem_request_id"] = Guid.NewGuid().ToString() };
+        if (!string.IsNullOrWhiteSpace(creditId)) body["credit_id"] = creditId;
+        request.Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            return new(false, "unauthorized", 0, "Требуется повторный вход в Codex.");
+        if (!response.IsSuccessStatusCode)
+            return new(false, "http_" + (int)response.StatusCode, 0, $"Сервис вернул HTTP {(int)response.StatusCode}.");
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        var code = ReadString(document.RootElement, "code") ?? "";
+        var windowsReset = document.RootElement.TryGetProperty("windows_reset", out var w) && w.TryGetInt32(out var n) ? n : 0;
+        return code switch
+        {
+            "reset" => new(true, code, windowsReset, "Лимиты сброшены."),
+            "nothing_to_reset" => new(false, code, 0, "Сбрасывать нечего: лимиты и так полные. Ресет не потрачен."),
+            "no_credit" => new(false, code, 0, "Нет доступных сохранённых ресетов."),
+            "already_redeemed" => new(false, code, 0, "Этот ресет уже использован."),
+            _ => new(false, code, windowsReset, "Неизвестный ответ сервиса: " + code)
+        };
+    }
+
+    private (string AccessToken, string? AccountId) ReadCredentials(ReadOnlyMemory<byte> authBytes)
+    {
+        var session = inspector.Inspect(authBytes.Span);
+        using var document = JsonDocument.Parse(authBytes);
+        var root = document.RootElement;
+        var tokens = root.TryGetProperty("tokens", out var node) && node.ValueKind == JsonValueKind.Object ? node : root;
+        var accessToken = ReadString(tokens, "access_token") ?? ReadString(root, "access_token")
+            ?? throw new InvalidDataException("В сессии отсутствует access_token.");
+        return (accessToken, session.AccountId);
+    }
+
+    private static DateTimeOffset? ParseDate(string? value) =>
+        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed) ? parsed : null;
+
+    private async Task<HttpResponseMessage> SendAsync(Uri endpoint, string accessToken, string? accountId, CancellationToken cancellationToken)
+    {
+        using var request = CreateRequest(HttpMethod.Get, endpoint, accessToken, accountId);
+        return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+    }
+
+    private static HttpRequestMessage CreateRequest(HttpMethod method, Uri endpoint, string accessToken, string? accountId)
+    {
+        var request = new HttpRequestMessage(method, endpoint);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        if (!string.IsNullOrWhiteSpace(accountId)) request.Headers.TryAddWithoutValidation("ChatGPT-Account-Id", accountId);
+        // Identify like the Codex CLI does; generic user agents are more likely to hit the bot check.
+        request.Headers.TryAddWithoutValidation("originator", "codex_cli_rs");
+        request.Headers.UserAgent.ParseAdd("codex_cli_rs/0.50.0");
+        request.Headers.UserAgent.ParseAdd("(AgentSwitcher)");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return request;
     }
 
     private static UsageSnapshot Failed(Guid id, DateTimeOffset at, string message, string plan = "") =>

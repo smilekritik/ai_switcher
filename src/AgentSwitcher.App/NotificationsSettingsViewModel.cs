@@ -36,6 +36,9 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
     public IReadOnlyList<DiscordDeliveryMode> DiscordModes { get; } = [DiscordDeliveryMode.Webhook, DiscordDeliveryMode.BotToken];
 
     [ObservableProperty] private bool telegramEnabled;
+    [ObservableProperty] private bool desktopNotifyScheduledReset;
+    [ObservableProperty] private bool desktopNotifyUnscheduledReset = true;
+    [ObservableProperty] private bool desktopNotifyResetCredit = true;
     [ObservableProperty] private string telegramChatId = "";
     [ObservableProperty] private bool telegramHasSecret;
     [ObservableProperty] private bool telegramVerified;
@@ -72,7 +75,7 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
     }
 
     public string NotificationsText => T("Уведомления", "Notifications");
-    public string NotificationsHelp => T("Сообщения отправляются каждые 5 минут, пока Agent Switcher запущен, включая работу в трее.", "Messages are checked every 5 minutes while Agent Switcher is running, including in the tray.");
+    public string NotificationsHelp => T("События проверяются при каждом автообновлении лимитов (интервал — в настройках автоматизации), пока Agent Switcher запущен, включая работу в трее.", "Events are checked on every automatic usage refresh (interval in Automation settings) while Agent Switcher is running, including in the tray.");
     public string TelegramTokenState => TelegramHasSecret ? T("Токен сохранён и зашифрован", "Token is saved and encrypted") : T("Токен не сохранён", "Token is not saved");
     public string DiscordSecretState => DiscordHasSecret ? T("Секрет сохранён и зашифрован", "Secret is saved and encrypted") : T("Секрет не сохранён", "Secret is not saved");
     public string TestNotificationText => T("Проверить и отправить тест", "Test and send message");
@@ -84,6 +87,29 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
     public string SecretInputText => T("Новый токен / Webhook URL", "New token / Webhook URL");
     public string DiscordModeText => T("Способ отправки", "Delivery mode");
     public string DiscordChannelIdText => T("Channel ID (только для Bot token)", "Channel ID (Bot token only)");
+
+    public string DesktopNotificationsTitle => T("Уведомления Windows о ресетах", "Windows notifications about resets");
+    public string DesktopNotificationsHelp => T(
+        "Всплывающие уведомления из трея — работают без Telegram и Discord. «Внеплановый» — лимит восстановился раньше объявленного времени сброса: это бесплатный ресет (общий ресет от провайдера или использованный сохранённый ресет).",
+        "Tray pop-ups that work without Telegram or Discord. “Unscheduled” means a limit refilled before its announced reset time: a free reset (a provider-wide reset or a redeemed saved reset).");
+    public string DesktopNotifyUnscheduledResetText => T("Внеплановый (бесплатный) ресет", "Unscheduled (free) reset");
+    public string DesktopNotifyResetCreditText => T("Выдан сохранённый ресет, который можно активировать (Codex)", "A saved reset is ready to redeem (Codex)");
+    public string DesktopNotifyScheduledResetText => T("Обычный плановый ресет (каждые 5 ч / раз в неделю — может быть часто)", "Regular scheduled reset (every 5h / weekly — can be frequent)");
+
+    public void InitializeDesktop(AppSettings settings)
+    {
+        DesktopNotifyScheduledReset = settings.DesktopNotifyScheduledReset;
+        DesktopNotifyUnscheduledReset = settings.DesktopNotifyUnscheduledReset;
+        DesktopNotifyResetCredit = settings.DesktopNotifyResetCredit;
+    }
+
+    public bool IsDesktopEnabled(NotificationEventType type) => type switch
+    {
+        NotificationEventType.ScheduledReset => DesktopNotifyScheduledReset,
+        NotificationEventType.UnscheduledReset => DesktopNotifyUnscheduledReset,
+        NotificationEventType.ResetCreditAvailable => DesktopNotifyResetCredit,
+        _ => false
+    };
 
     public async Task LoadAsync()
     {
@@ -298,6 +324,13 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
             new(NotificationEventType.ApiBudgetRecovered, T("API-бюджет восстановлен", "API budget restored"), T("Использование и лимиты", "Usage"), enabled.HasFlag(NotificationEventType.ApiBudgetRecovered))
         };
 
+        var resetItems = new List<NotificationEventOptionViewModel>
+        {
+            new(NotificationEventType.UnscheduledReset, T("Внеплановый (бесплатный) ресет", "Unscheduled (free) reset"), T("Ресеты лимитов", "Limit resets"), enabled.HasFlag(NotificationEventType.UnscheduledReset)),
+            new(NotificationEventType.ResetCreditAvailable, T("Выдан сохранённый ресет (Codex)", "Saved reset granted (Codex)"), T("Ресеты лимитов", "Limit resets"), enabled.HasFlag(NotificationEventType.ResetCreditAvailable)),
+            new(NotificationEventType.ScheduledReset, T("Обычный плановый ресет", "Regular scheduled reset"), T("Ресеты лимитов", "Limit resets"), enabled.HasFlag(NotificationEventType.ScheduledReset))
+        };
+
         var authItems = new List<NotificationEventOptionViewModel>
         {
             new(NotificationEventType.ReauthenticationRequired, T("Требуется повторный вход", "Sign-in required"), T("Авторизация", "Authentication"), enabled.HasFlag(NotificationEventType.ReauthenticationRequired)),
@@ -315,10 +348,11 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
             new(NotificationEventType.RefreshFailures, T("Ошибки обновления лимитов", "Usage refresh failures"), T("Система", "System"), enabled.HasFlag(NotificationEventType.RefreshFailures))
         };
 
-        foreach (var item in usageItems.Concat(authItems).Concat(accountItems).Concat(systemItems))
+        foreach (var item in usageItems.Concat(resetItems).Concat(authItems).Concat(accountItems).Concat(systemItems))
             target.Add(item);
 
         groupTarget.Add(new(T("Использование и лимиты", "Usage"), usageItems));
+        groupTarget.Add(new(T("Ресеты лимитов", "Limit resets"), resetItems));
         groupTarget.Add(new(T("Авторизация", "Authentication"), authItems));
         groupTarget.Add(new(T("Аккаунты и переключения", "Accounts"), accountItems));
         groupTarget.Add(new(T("Система", "System"), systemItems));
@@ -344,6 +378,11 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
 
     public void NotifyLanguageChanged()
     {
+        OnPropertyChanged(nameof(DesktopNotificationsTitle));
+        OnPropertyChanged(nameof(DesktopNotificationsHelp));
+        OnPropertyChanged(nameof(DesktopNotifyUnscheduledResetText));
+        OnPropertyChanged(nameof(DesktopNotifyResetCreditText));
+        OnPropertyChanged(nameof(DesktopNotifyScheduledResetText));
         OnPropertyChanged(nameof(NotificationsText));
         OnPropertyChanged(nameof(NotificationsHelp));
         OnPropertyChanged(nameof(TelegramTokenState));

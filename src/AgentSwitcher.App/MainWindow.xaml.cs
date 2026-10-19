@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using AgentSwitcher.Core;
+using AgentSwitcher.Infrastructure;
 using Forms = System.Windows.Forms;
 using Drawing = System.Drawing;
 
@@ -66,17 +67,66 @@ public partial class MainWindow : Window
         UpdateNavigation();
         Loaded += async (_, _) =>
         {
-            await _viewModel.LoadAsync();
+            await EnsureInitializedAsync();
             var savedSize = _viewModel.SavedWindowSize;
             Width = Math.Min(Math.Max(MinWidth, savedSize.Width), SystemParameters.WorkArea.Width);
             Height = Math.Min(Math.Max(MinHeight, savedSize.Height), SystemParameters.WorkArea.Height);
             _settingsLoaded = true;
-            UpdateNavigation();
-            await _viewModel.RefreshAllAsync();
-            _notificationMonitor.Start();
-            await PopulateTrayMenuAsync(_trayMenu);
         };
         PreviewKeyDown += (_, e) => HandleGlobalShortcuts(e);
+        LocalNotificationFeed.Published += OnLocalNotifications;
+        Closed += (_, _) => LocalNotificationFeed.Published -= OnLocalNotifications;
+    }
+
+    // Tray pop-ups for limit resets. Raised from the refresh thread, so marshal to the UI.
+    private void OnLocalNotifications(IReadOnlyList<NotificationEvent> events)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            var shown = events.Where(x => _viewModel.Notifications.IsDesktopEnabled(x.Type)).ToList();
+            if (shown.Count == 0) return;
+            // Free resets matter most; show the most important one when several arrive at once.
+            var top = shown.OrderBy(x => x.Type switch
+            {
+                NotificationEventType.UnscheduledReset => 0,
+                NotificationEventType.ResetCreditAvailable => 1,
+                _ => 2
+            }).First();
+            var lines = NotificationMessageFormatter.Format(top, L10n.IsEnglish, 250).Split(Environment.NewLine);
+            var body = string.Join(Environment.NewLine, lines.Skip(1).Take(3).Select(x => x.Trim()));
+            if (shown.Count > 1) body += Environment.NewLine + L10n.T($"и ещё событий: {shown.Count - 1}", $"and {shown.Count - 1} more");
+            _trayIcon.ShowBalloonTip(6000, lines[0], body, Forms.ToolTipIcon.Info);
+        });
+    }
+
+    private async void RedeemResetCredit_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not AccountRowViewModel row) return;
+        var message = L10n.T(
+            $"Активировать сохранённый ресет для «{row.Profile.DisplayName}»?\n\nСчётчики 5ч и недельного лимита будут обнулены сразу. Если лимиты и так полные, ресет не потратится.",
+            $"Redeem a saved reset for “{row.Profile.DisplayName}”?\n\nThe 5h and weekly counters are cleared right away. If the limits are already full, the reset is not spent.");
+        if (!AppDialog.ShowConfirm(message, L10n.T("Бесплатный ресет", "Free reset"), false, this)) return;
+        var result = await _viewModel.ProviderAccounts.RedeemResetCreditAsync(row);
+        if (result.Success) AppDialog.ShowInfo(result.Message, L10n.T("Бесплатный ресет", "Free reset"), this);
+        else ShowError(result.Message);
+    }
+
+    private Task? _initializeTask;
+
+    // Loads data and starts background monitoring exactly once. Called from Loaded, and directly
+    // by App when starting minimized: a window that is never shown never raises Loaded, which
+    // previously left auto-refresh, Auto-Failover and notifications stopped until it was opened.
+    public Task EnsureInitializedAsync() => _initializeTask ??= InitializeCoreAsync();
+
+    private async Task InitializeCoreAsync()
+    {
+        await _viewModel.LoadAsync();
+        if (!IsVisible) _viewModel.SetWindowVisible(false);
+        await EnsureTrackedProviderSelectedAsync();
+        UpdateNavigation();
+        _notificationMonitor.Start();
+        await _viewModel.RefreshAllAsync();
+        await PopulateTrayMenuAsync(_trayMenu);
     }
 
     private void HandleGlobalShortcuts(System.Windows.Input.KeyEventArgs e)
@@ -102,16 +152,19 @@ public partial class MainWindow : Window
         switch (e.Key)
         {
             case System.Windows.Input.Key.D1 or System.Windows.Input.Key.NumPad1:
+                if (!_viewModel.GeneralSettings.TrackCodex) break;
                 _ = _viewModel.SetProviderAsync(AccountProvider.Codex);
                 UpdateNavigation();
                 e.Handled = true;
                 break;
             case System.Windows.Input.Key.D2 or System.Windows.Input.Key.NumPad2:
+                if (!_viewModel.GeneralSettings.TrackClaude) break;
                 _ = _viewModel.SetProviderAsync(AccountProvider.Claude);
                 UpdateNavigation();
                 e.Handled = true;
                 break;
             case System.Windows.Input.Key.D3 or System.Windows.Input.Key.NumPad3:
+                if (!_viewModel.GeneralSettings.TrackAntigravity) break;
                 _ = _viewModel.SetProviderAsync(AccountProvider.Antigravity);
                 UpdateNavigation();
                 e.Handled = true;
@@ -147,8 +200,9 @@ public partial class MainWindow : Window
     private async void ClaudeNav_Click(object sender, RoutedEventArgs e) { await _viewModel.SetProviderAsync(AccountProvider.Claude); UpdateNavigation(); }
     private async void AntigravityNav_Click(object sender, RoutedEventArgs e) { await _viewModel.SetProviderAsync(AccountProvider.Antigravity); UpdateNavigation(); }
     private async void ApiNav_Click(object sender, RoutedEventArgs e) { await _viewModel.ShowApiAsync(); UpdateNavigation(); }
-    private async void AnalyticsNav_Click(object sender, RoutedEventArgs e) { _viewModel.ShowAnalyticsPage(); await _viewModel.Analytics.LoadAsync(); UpdateNavigation(); }
-    private async void StatisticsNav_Click(object sender, RoutedEventArgs e) { _viewModel.ShowStatisticsPage(); await _viewModel.Statistics.LoadAsync(); UpdateNavigation(); }
+    // Show*Page already starts the page load; awaiting a second LoadAsync here ran every query twice.
+    private void AnalyticsNav_Click(object sender, RoutedEventArgs e) { _viewModel.ShowAnalyticsPage(); UpdateNavigation(); }
+    private void StatisticsNav_Click(object sender, RoutedEventArgs e) { _viewModel.ShowStatisticsPage(); UpdateNavigation(); }
     private void SettingsNav_Click(object sender, RoutedEventArgs e) { _viewModel.ShowSettingsPage(); UpdateNavigation(); }
 
     private async void ChartModeFull_Click(object sender, RoutedEventArgs e) => await _viewModel.Analytics.SetChartModeAsync("full");
@@ -229,6 +283,10 @@ public partial class MainWindow : Window
     {
         var active = (System.Windows.Media.Brush)FindResource("HoverBrush");
         var accent = (System.Windows.Media.Brush)FindResource("AccentBrush");
+        var general = _viewModel.GeneralSettings;
+        CodexNavButton.Visibility = general.TrackCodex ? Visibility.Visible : Visibility.Collapsed;
+        ClaudeNavButton.Visibility = general.TrackClaude ? Visibility.Visible : Visibility.Collapsed;
+        AntigravityNavButton.Visibility = general.TrackAntigravity ? Visibility.Visible : Visibility.Collapsed;
         ApplyNav(CodexNavButton, _viewModel.ShowAccounts && _viewModel.ProviderAccounts.IsCodexSelected, active, accent);
         ApplyNav(ClaudeNavButton, _viewModel.ShowAccounts && _viewModel.ProviderAccounts.IsClaudeSelected, active, accent);
         ApplyNav(AntigravityNavButton, _viewModel.ShowAccounts && _viewModel.ProviderAccounts.IsAntigravitySelected, active, accent);
@@ -239,6 +297,28 @@ public partial class MainWindow : Window
     }
 
     public void RefreshThemeVisuals() => UpdateNavigation();
+
+    // Keeps the accounts page off a provider whose tracking is disabled.
+    private async Task EnsureTrackedProviderSelectedAsync()
+    {
+        var general = _viewModel.GeneralSettings;
+        if (general.IsTracked(_viewModel.ProviderAccounts.SelectedProvider)) return;
+        if (general.FirstTrackedProvider() is not { } provider) return;
+        if (_viewModel.ShowAccounts) await _viewModel.SetProviderAsync(provider);
+        else await _viewModel.ProviderAccounts.SetProviderAsync(provider);
+    }
+
+    private async void TrackingChanged_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await _viewModel.SaveSettingsAsync();
+            await EnsureTrackedProviderSelectedAsync();
+            UpdateNavigation();
+            await PopulateTrayMenuAsync(_trayMenu);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
 
     private async void OfficialApi_Click(object sender, RoutedEventArgs e)
     {
@@ -293,7 +373,7 @@ public partial class MainWindow : Window
         var appList = new List<string>();
         if (running.HasFlag(ApiTarget.Codex)) appList.Add("Codex/ChatGPT");
         if (running.HasFlag(ApiTarget.Claude)) appList.Add("Claude");
-        if (running.HasFlag(ApiTarget.Antigravity)) appList.Add("Antigravity");
+        if (running.HasFlag(ApiTarget.Antigravity)) appList.Add("Antigravity IDE");
         var apps = string.Join(" " + L10n.T("и", "and") + " ", appList);
         var message = L10n.T($"Для применения API приложение принудительно закроет {apps}. Несохранённая работа может быть потеряна. Продолжить?", $"To apply the API connection, the app will forcibly close {apps}. Unsaved work may be lost. Continue?");
         return new SafeSwitchDialog(message) { Owner = this }.ShowDialog() == true;
@@ -438,9 +518,9 @@ public partial class MainWindow : Window
         var rows = await Task.Run(async () => await _viewModel.ProviderAccounts.GetAllRowsAsync());
         var trayData = TrayMenuDataBuilder.Build(
             rows,
-            _viewModel.GeneralSettings.TrayShowCodex,
-            _viewModel.GeneralSettings.TrayShowClaude,
-            _viewModel.GeneralSettings.TrayShowAntigravity,
+            _viewModel.GeneralSettings.TrayShowCodex && _viewModel.GeneralSettings.TrackCodex,
+            _viewModel.GeneralSettings.TrayShowClaude && _viewModel.GeneralSettings.TrackClaude,
+            _viewModel.GeneralSettings.TrayShowAntigravity && _viewModel.GeneralSettings.TrackAntigravity,
             _viewModel.GeneralSettings.TrayAntigravityShowGemini,
             _viewModel.GeneralSettings.TrayAntigravityShowClaude,
             _viewModel.GeneralSettings.ShowFullEmailAddresses,
@@ -612,6 +692,9 @@ public partial class MainWindow : Window
         var addClaude = new Forms.ToolStripMenuItem(L10n.Get("AddAccountClaude"), null, (_, _) => Dispatcher.Invoke(() => TriggerAddAccount(AccountProvider.Claude)));
         var addAntigravity = new Forms.ToolStripMenuItem(L10n.Get("AddAccountAntigravity"), null, (_, _) => Dispatcher.Invoke(() => TriggerAddAccount(AccountProvider.Antigravity)));
         addAccountMenu.DropDownItems.Add(addCodex);
+        addCodex.Visible = _viewModel.GeneralSettings.TrackCodex;
+        addClaude.Visible = _viewModel.GeneralSettings.TrackClaude;
+        addAntigravity.Visible = _viewModel.GeneralSettings.TrackAntigravity;
         addAccountMenu.DropDownItems.Add(addClaude);
         addAccountMenu.DropDownItems.Add(addAntigravity);
         menu.Items.Add(addAccountMenu);
@@ -989,9 +1072,9 @@ public partial class MainWindow : Window
                     var displayEmail = IdentityMasker.FormatEmail(knownAntigravity.Email, _viewModel.GeneralSettings.ShowFullEmailAddresses);
                     var accInfo = string.IsNullOrWhiteSpace(displayEmail) ? $"«{knownAntigravity.DisplayName}»" : $"«{knownAntigravity.DisplayName}» ({displayEmail})";
                     var msg = L10n.T(
-                        $"Текущая сессия {accInfo} уже сохранена в Agent Switcher.\n\nТекущая сессия будет сохранена перед началом входа в новый аккаунт.\n\nОткрыть Antigravity для входа в другой аккаунт?",
-                        $"The current session {accInfo} is already saved in Agent Switcher.\n\nYour current session will be saved before the new sign-in flow starts.\n\nOpen Antigravity to sign in to another account?");
-                    if (!AppDialog.ShowConfirm(msg, "Antigravity", false, this))
+                        $"Текущая сессия {accInfo} уже сохранена в Agent Switcher.\n\nТекущая сессия будет сохранена перед началом входа в новый аккаунт.\n\nОткрыть Antigravity IDE для входа в другой аккаунт?",
+                        $"The current session {accInfo} is already saved in Agent Switcher.\n\nYour current session will be saved before the new sign-in flow starts.\n\nOpen Antigravity IDE to sign in to another account?");
+                    if (!AppDialog.ShowConfirm(msg, "Antigravity IDE", false, this))
                         return;
                     // Signing into another account replaces the live Antigravity session; re-save the
                     // freshest bundle first so the current account stays fully restorable.
@@ -1007,12 +1090,12 @@ public partial class MainWindow : Window
                     if (_viewModel.Antigravity.IsRunning())
                     {
                         _viewModel.StatusMessage = L10n.T(
-                            "Antigravity ещё сохраняет данные входа. Авторизация не изменена — подождите несколько секунд и нажмите «Добавить аккаунт» ещё раз.",
-                            "Antigravity is still saving the signed-in session. Nothing was logged out—wait a few seconds and click Add account again.");
-                        AppDialog.ShowInfo(_viewModel.StatusMessage, "Antigravity", this);
+                            "Antigravity IDE ещё сохраняет данные входа. Авторизация не изменена — подождите несколько секунд и нажмите «Добавить аккаунт» ещё раз.",
+                            "Antigravity IDE is still saving the signed-in session. Nothing was logged out—wait a few seconds and click Add account again.");
+                        AppDialog.ShowInfo(_viewModel.StatusMessage, "Antigravity IDE", this);
                         return;
                     }
-                    if (!AppDialog.ShowConfirm(L10n.T("Открыть Antigravity для входа в аккаунт? После входа снова нажмите «Добавить аккаунт», чтобы сохранить сессию.", "Open Antigravity to sign in? After signing in, click Add account again to save the session."), "Antigravity", false, this))
+                    if (!AppDialog.ShowConfirm(L10n.T("Открыть Antigravity IDE для входа в аккаунт? После входа снова нажмите «Добавить аккаунт», чтобы сохранить сессию.", "Open Antigravity IDE to sign in? After signing in, click Add account again to save the session."), "Antigravity IDE", false, this))
                         return;
                 }
                 await _viewModel.ApiConnectionsVm.DeactivateApiAsync(target);
@@ -1081,8 +1164,8 @@ public partial class MainWindow : Window
             return await _viewModel.ProviderAccounts.LiveDetector.DetectAsync(provider);
 
         _viewModel.StatusMessage = L10n.T(
-            "Проверяем Antigravity-сессию...",
-            "Checking the Antigravity session...");
+            "Проверяем сессию Antigravity IDE...",
+            "Checking the Antigravity IDE session...");
         for (var attempt = 0; attempt < 3; attempt++)
         {
             var detected = await _viewModel.ProviderAccounts.LiveDetector.DetectAsync(
@@ -1105,13 +1188,13 @@ public partial class MainWindow : Window
 
         var defaultName = detected.Provider switch
         {
-            AccountProvider.Antigravity => L10n.T("Antigravity — текущая сессия", "Antigravity — current session"),
+            AccountProvider.Antigravity => L10n.T("Antigravity IDE — текущая сессия", "Antigravity IDE — current session"),
             AccountProvider.Claude => L10n.T("Claude — текущая сессия", "Claude — current session"),
             _ => L10n.T("Codex — текущая сессия", "Codex — current session")
         };
         var dialogTitle = detected.Provider switch
         {
-            AccountProvider.Antigravity => L10n.T("Сохранить Antigravity-сессию", "Save Antigravity session"),
+            AccountProvider.Antigravity => L10n.T("Сохранить сессию Antigravity IDE", "Save Antigravity IDE session"),
             AccountProvider.Claude => L10n.T("Сохранить Claude-сессию", "Save Claude session"),
             _ => L10n.T("Сохранить сессию Codex", "Save Codex session")
         };
@@ -1190,7 +1273,7 @@ public partial class MainWindow : Window
     {
         var current = _viewModel.ProviderAccounts.Accounts.FirstOrDefault(x =>
             x.Profile.Provider == targetRow.Profile.Provider && x.IsCurrentlyUsed);
-        var providerName = targetRow.Profile.Provider.ToString();
+        var providerName = ProviderDisplay.Name(targetRow.Profile.Provider);
 
         string message;
         if (targetRow.IsPaused)
@@ -1228,7 +1311,7 @@ public partial class MainWindow : Window
                 if (row.Profile.Provider == AccountProvider.Antigravity)
                 {
                     var live = await _viewModel.Antigravity.InspectCurrentAsync();
-                    var dialog = new SessionEditorDialog(live?.SuggestedEmail ?? "", L10n.T("Antigravity — текущая сессия", "Antigravity — current session"), "", L10n.T("Текущая Antigravity-сессия не сохранена", "Current Antigravity session is not saved")) { Owner = this };
+                    var dialog = new SessionEditorDialog(live?.SuggestedEmail ?? "", L10n.T("Antigravity IDE — текущая сессия", "Antigravity IDE — current session"), "", L10n.T("Текущая сессия Antigravity IDE не сохранена", "Current Antigravity IDE session is not saved")) { Owner = this };
                     if (dialog.ShowDialog() == true) { await _viewModel.Antigravity.CaptureCurrentAsync(dialog.AccountName, dialog.Email, dialog.Note); await _viewModel.ProviderAccounts.SwitchAsync(row); }
                 }
                 else if (row.Profile.Provider == AccountProvider.Claude)
