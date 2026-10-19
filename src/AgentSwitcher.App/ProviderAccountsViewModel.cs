@@ -1,0 +1,1478 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
+using AgentSwitcher.Core;
+using AgentSwitcher.Infrastructure;
+
+namespace AgentSwitcher.App;
+
+public sealed partial class ProviderAccountsViewModel : ObservableObject
+{
+    private readonly IProfileRepository _repository;
+    private readonly ICredentialVault _vault;
+    private readonly IAccountSwitchService _switcher;
+    private readonly IUsageRefreshService _usageRefresh;
+    private readonly ICodexProcessService _processes;
+    private readonly IClaudeSessionService _claude;
+    private readonly IAntigravitySessionService _antigravity;
+    private readonly IApiConnectionService _apiConnections;
+    private readonly INotificationDispatcher _notificationDispatcher;
+    private readonly INotificationEventDetector _notificationDetector;
+    private readonly ILiveSessionDetector _liveSessionDetector;
+    private readonly IStateSyncService _stateSync;
+    private readonly Func<bool> _getShowFullEmail;
+    private readonly Func<bool> _getLaunchAfterSwitch;
+    private readonly Action<string>? _setStatusMessage;
+    private readonly Action<bool>? _setBusy;
+    private readonly Action? _onCancelAutoFailover;
+    private readonly Func<Task>? _onHistoryUpdated;
+    private readonly IProfileIdentityService? _identityService;
+
+    public ObservableCollection<AccountRowViewModel> Accounts { get; } = [];
+
+    [ObservableProperty] private AccountProvider selectedProvider = AccountProvider.Codex;
+    [ObservableProperty] private DetectedLiveSessionViewModel? liveMismatch;
+    [ObservableProperty] private bool hasUnsavedLiveSession;
+    [ObservableProperty] private string lastUpdatedText = "Usage has not been refreshed yet";
+    [ObservableProperty] private string officialApiUsageText = "";
+    [ObservableProperty] private string autoFailoverStatusText = "";
+    [ObservableProperty] private string autoFailoverStatusColor = "#9AA4AA";
+    [ObservableProperty] private string autoFailoverStatusTooltip = "";
+    [ObservableProperty] private RecommendationResult? lastRecommendationResult;
+
+    private readonly HashSet<AccountProvider> _dismissedMismatchProviders = [];
+    private readonly HashSet<string> _autoRefreshedResets = [];
+    private readonly SemaphoreSlim _manualSwitchLock = new(1, 1);
+    private long _liveCheckVersion;
+    private DateTimeOffset _nextIdentitySweepAt;
+
+    public bool ShowLiveMismatchBanner => LiveMismatch is not null && LiveMismatch.HasMismatch && !_dismissedMismatchProviders.Contains(SelectedProvider);
+    public bool IsSwitchRunning => _manualSwitchLock.CurrentCount == 0 || Accounts.Any(x => x.IsSwitching);
+
+    public bool IsCodexSelected => SelectedProvider == AccountProvider.Codex;
+    public bool IsClaudeSelected => SelectedProvider == AccountProvider.Claude;
+    public bool IsAntigravitySelected => SelectedProvider == AccountProvider.Antigravity;
+    public bool ShowOfficialApi => SelectedProvider != AccountProvider.Antigravity;
+
+    public string OfficialApiText => SelectedProvider switch
+    {
+        AccountProvider.Codex => T("Официальный OpenAI API", "Official OpenAI API"),
+        AccountProvider.Claude => T("Официальный Anthropic API", "Official Anthropic API"),
+        _ => T("Google Gemini API", "Google Gemini API")
+    };
+
+    public string PageTitle => SelectedProvider switch
+    {
+        AccountProvider.Codex => T("Аккаунты Codex", "Codex accounts"),
+        AccountProvider.Claude => T("Аккаунты Claude", "Claude accounts"),
+        _ => T("Аккаунты Antigravity", "Antigravity accounts")
+    };
+
+    public string AddAccountText => HasUnsavedLiveSession
+        ? L10n.Get("SaveCurrentSession")
+        : T("＋  Добавить аккаунт", "＋  Add account");
+
+    public string NoAccountsTitle => HasUnsavedLiveSession
+        ? L10n.Get("UnsavedLiveSessionTitle")
+        : L10n.Format("NoAccountsProvider", SelectedProvider);
+
+    public string NoAccountsHelpText
+    {
+        get
+        {
+            if (HasUnsavedLiveSession)
+                return L10n.Get("UnsavedLiveSessionHelp");
+
+            var providerArg = L10n.IsEnglish
+                ? (SelectedProvider == AccountProvider.Antigravity ? "an Antigravity" : $"a {SelectedProvider}")
+                : SelectedProvider.ToString();
+            return L10n.Format("NoAccountsHelpProvider", providerArg);
+        }
+    }
+
+    public string RefreshText => T("↻  Обновить лимиты", "↻  Refresh usage");
+
+    public string ProviderStatus => ShowLiveMismatchBanner && LiveMismatch is not null
+        ? (SelectedProvider switch
+        {
+            AccountProvider.Codex => T("Codex: сессия на ПК отличается", "Codex: PC session differs"),
+            AccountProvider.Claude => T("Claude: сессия на ПК отличается", "Claude: PC session differs"),
+            _ => T("Antigravity: сессия на ПК отличается", "Antigravity: PC session differs")
+        })
+        : (SelectedProvider switch
+        {
+            AccountProvider.Codex => T("Codex готов к работе", "Codex ready"),
+            AccountProvider.Claude => T("Claude готов к работе", "Claude ready"),
+            _ => T("Antigravity готов к работе", "Antigravity ready")
+        });
+
+    public IAccountSwitchService Switcher => _switcher;
+    public ICodexProcessService Processes => _processes;
+    public IClaudeSessionService Claude => _claude;
+    public IAntigravitySessionService Antigravity => _antigravity;
+    public ILiveSessionDetector LiveDetector => _liveSessionDetector;
+
+    public ProviderAccountsViewModel(
+        IProfileRepository repository,
+        ICredentialVault vault,
+        IAccountSwitchService switcher,
+        IUsageRefreshService usageRefresh,
+        ICodexProcessService processes,
+        IClaudeSessionService claude,
+        IAntigravitySessionService antigravity,
+        IApiConnectionService apiConnections,
+        INotificationDispatcher notificationDispatcher,
+        INotificationEventDetector notificationDetector,
+        ILiveSessionDetector liveSessionDetector,
+        IStateSyncService stateSync,
+        Func<bool>? getShowFullEmail = null,
+        Func<bool>? getLaunchAfterSwitch = null,
+        Action<string>? setStatusMessage = null,
+        Action<bool>? setBusy = null,
+        Action? onCancelAutoFailover = null,
+        Func<Task>? onHistoryUpdated = null,
+        IProfileIdentityService? identityService = null)
+    {
+        _repository = repository;
+        _vault = vault;
+        _switcher = switcher;
+        _usageRefresh = usageRefresh;
+        _processes = processes;
+        _claude = claude;
+        _antigravity = antigravity;
+        _apiConnections = apiConnections;
+        _notificationDispatcher = notificationDispatcher;
+        _notificationDetector = notificationDetector;
+        _liveSessionDetector = liveSessionDetector;
+        _stateSync = stateSync;
+        _getShowFullEmail = getShowFullEmail ?? (() => false);
+        _getLaunchAfterSwitch = getLaunchAfterSwitch ?? (() => true);
+        _setStatusMessage = setStatusMessage;
+        _setBusy = setBusy;
+        _onCancelAutoFailover = onCancelAutoFailover;
+        _onHistoryUpdated = onHistoryUpdated;
+        _identityService = identityService;
+    }
+
+    partial void OnHasUnsavedLiveSessionChanged(bool value)
+    {
+        OnPropertyChanged(nameof(AddAccountText));
+        OnPropertyChanged(nameof(NoAccountsTitle));
+        OnPropertyChanged(nameof(NoAccountsHelpText));
+    }
+
+    public void UpdateEmailMasking()
+    {
+        var showFull = _getShowFullEmail();
+        foreach (var row in Accounts)
+        {
+            row.ShowFullEmail = showFull;
+        }
+        if (LiveMismatch is not null)
+        {
+            LiveMismatch.ShowFullEmail = showFull;
+        }
+        OnPropertyChanged(nameof(LiveMismatch));
+        OnPropertyChanged(nameof(ShowLiveMismatchBanner));
+        OnPropertyChanged(nameof(ProviderStatus));
+    }
+
+    public async Task SetProviderAsync(AccountProvider provider)
+    {
+        SelectedProvider = provider;
+        OnPropertyChanged(nameof(IsCodexSelected));
+        OnPropertyChanged(nameof(IsClaudeSelected));
+        OnPropertyChanged(nameof(IsAntigravitySelected));
+        OnPropertyChanged(nameof(ShowOfficialApi));
+        OnPropertyChanged(nameof(OfficialApiText));
+        OnPropertyChanged(nameof(PageTitle));
+        OnPropertyChanged(nameof(RefreshText));
+        OnPropertyChanged(nameof(ProviderStatus));
+        OnPropertyChanged(nameof(AddAccountText));
+        OnPropertyChanged(nameof(NoAccountsTitle));
+        OnPropertyChanged(nameof(NoAccountsHelpText));
+        OnPropertyChanged(nameof(ShowLiveMismatchBanner));
+
+        await ReloadProfilesAsync();
+        await ReloadOfficialApiUsageAsync();
+        _setStatusMessage?.Invoke(provider switch
+        {
+            AccountProvider.Codex => T("Codex: доступен", "Codex: available"),
+            AccountProvider.Claude => T("Claude Desktop и Claude Code", "Claude Desktop and Claude Code"),
+            _ => T("Antigravity IDE и Antigravity Desktop", "Antigravity IDE and Antigravity Desktop")
+        });
+    }
+
+    public async Task ReloadProfilesAsync()
+    {
+        try
+        {
+            await _liveSessionDetector.DetectAsync(SelectedProvider, fetchUsage: false);
+        }
+        catch { }
+
+        var all = await _repository.GetProfilesAsync();
+        var apiProfiles = await _apiConnections.GetAllAsync();
+        var apiActive = SelectedProvider switch
+        {
+            AccountProvider.Antigravity => apiProfiles.Any(x => x.IsActiveAntigravity),
+            AccountProvider.Claude => apiProfiles.Any(x => x.IsActiveClaude),
+            _ => apiProfiles.Any(x => x.IsActiveCodex)
+        };
+
+        var providerProfiles = all.Where(x => x.Provider == SelectedProvider).ToList();
+        var usages = new Dictionary<Guid, UsageSnapshot?>();
+        var vaultIds = new HashSet<Guid>();
+        foreach (var p in providerProfiles)
+        {
+            usages[p.Id] = await _repository.GetLatestUsageAsync(p.Id);
+            if (await _vault.ExistsAsync(p.Id))
+                vaultIds.Add(p.Id);
+        }
+
+        var recResult = AccountRecommendationEngine.Evaluate(SelectedProvider, providerProfiles, usages, vaultIds);
+        var candidateMap = recResult.AllCandidates.ToDictionary(x => x.Profile.Id);
+        var showFullEmail = _getShowFullEmail();
+        var recommendedId = recResult.RecommendedCandidate?.Profile.Id;
+        LastRecommendationResult = recResult;
+
+        var settings = await _repository.GetSettingsAsync();
+        var providerEnabled = SelectedProvider switch
+        {
+            AccountProvider.Codex => settings.AutoFailoverCodex,
+            AccountProvider.Claude => settings.AutoFailoverClaude,
+            AccountProvider.Antigravity => settings.AutoFailoverAntigravity,
+            _ => true
+        };
+
+        if (!settings.AutoFailoverEnabled || !providerEnabled)
+        {
+            AutoFailoverStatusText = L10n.IsEnglish ? "Auto-Failover off" : "Авто-переключение: выкл";
+            AutoFailoverStatusColor = "#9AA4AA";
+            AutoFailoverStatusTooltip = L10n.IsEnglish
+                ? "Auto-Failover is disabled for this provider in Automation Settings."
+                : "Авто-переключение отключено для этого провайдера в настройках.";
+        }
+        else if (recResult.HasRecommendation && recResult.RecommendedCandidate is not null)
+        {
+            var targetName = recResult.RecommendedCandidate.Profile.DisplayName;
+            AutoFailoverStatusText = L10n.IsEnglish
+                ? $"Auto-Failover on · Fallback: {targetName}"
+                : $"Авто-переключение: вкл (Резерв: {targetName})";
+            AutoFailoverStatusColor = "#75D69C";
+            AutoFailoverStatusTooltip = recResult.GetExplanation(L10n.IsEnglish);
+        }
+        else
+        {
+            AutoFailoverStatusText = L10n.IsEnglish ? "Auto-Failover on · No fallback" : "Авто-переключение: вкл (Нет резерва)";
+            AutoFailoverStatusColor = "#F59E0B";
+            AutoFailoverStatusTooltip = recResult.GetExplanation(L10n.IsEnglish);
+        }
+
+        // Forecasting needs older account history for the historical fallback. The
+        // calculator still isolates every profile and quota kind internally.
+        var historyPoints = await _repository.GetUsageHistoryAsync(provider: SelectedProvider);
+        var forecastPoints = historyPoints.ToList();
+        foreach (var profile in providerProfiles)
+        {
+            var usage = usages.GetValueOrDefault(profile.Id);
+            if (usage is null) continue;
+            foreach (var window in usage.Windows.Where(x => x.PercentLeft.HasValue))
+            {
+                forecastPoints.Add(new QuotaHistoryPoint(
+                    profile.Id,
+                    profile.DisplayName,
+                    profile.Provider,
+                    profile.Color,
+                    window.Kind,
+                    window.WindowSeconds,
+                    window.PercentLeft!.Value,
+                    window.ResetAt,
+                    usage.FetchedAt,
+                    window.Source));
+            }
+        }
+
+        var normalizedPlans = providerProfiles.ToDictionary(
+            p => p.Id,
+            p => AccountPlanMapper.GetPresentation(AccountPlanMapper.ExtractPlan(p, usages.GetValueOrDefault(p.Id)), p.Provider).NormalizedKey);
+        var forecastAnalyses = AnalyticsDataCalculator.AnalyzeForecasts(
+            forecastPoints,
+            normalizedPlans,
+            english: L10n.IsEnglish);
+
+        var rows = new List<AccountRowViewModel>();
+        foreach (var profile in providerProfiles)
+        {
+            var cleanProfile = profile.Email.Equals("antigravity.user@google.com", StringComparison.OrdinalIgnoreCase)
+                ? profile with { Email = "" }
+                : profile;
+            var candidate = candidateMap.GetValueOrDefault(profile.Id);
+            var isRecommended = recommendedId.HasValue && profile.Id == recommendedId.Value;
+
+            string burnRemainingText = "";
+            string burnTooltip = "";
+            var accountForecasts = new List<AccountForecastViewModel>();
+            var currentKinds = usages.GetValueOrDefault(profile.Id)?.Windows
+                .Select(x => x.Kind)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+            var profileAnalyses = forecastAnalyses
+                .Where(x => x.ProfileId == profile.Id && (currentKinds.Count == 0 || currentKinds.Contains(x.Kind)))
+                .ToList();
+            foreach (var analysis in profileAnalyses)
+            {
+                accountForecasts.Add(new AccountForecastViewModel(
+                    analysis,
+                    AnalyticsDataCalculator.GetFriendlyWindow(analysis.Kind, L10n.IsEnglish),
+                    L10n.IsEnglish));
+            }
+
+            rows.Add(new AccountRowViewModel(
+                cleanProfile,
+                usages.GetValueOrDefault(profile.Id),
+                L10n.IsEnglish,
+                apiActive,
+                showFullEmail,
+                candidate,
+                isRecommended,
+                burnRemainingText,
+                burnTooltip,
+                accountForecasts));
+        }
+
+        var sorted = rows
+            .OrderByDescending(x => x.IsCurrentlyUsed)
+            .ThenByDescending(x => x.CandidateInfo?.IsEligible == true)
+            .ThenByDescending(x => x.RecommendationScore)
+            .ThenBy(x => x.Profile.DisplayName, StringComparer.CurrentCultureIgnoreCase);
+
+        Accounts.Clear();
+        foreach (var row in sorted) Accounts.Add(row);
+        _ = _stateSync.SyncStateAsync();
+        _ = CheckLiveMismatchAsync();
+    }
+
+    public async Task ReloadOfficialApiUsageAsync()
+    {
+        var kind = IsCodexSelected ? ApiConnectionKind.OfficialOpenAi : ApiConnectionKind.OfficialAnthropic;
+        var profile = (await _apiConnections.GetAllAsync()).FirstOrDefault(x => x.Kind == kind);
+        OfficialApiUsageText = profile is null ? "" : new ApiConnectionRowViewModel(profile, L10n.IsEnglish).UsageText;
+    }
+
+    public async Task<IReadOnlyList<AccountRowViewModel>> GetAllRowsAsync()
+    {
+        var profiles = await _repository.GetProfilesAsync();
+        var apiProfiles = await _apiConnections.GetAllAsync();
+        var showFullEmail = _getShowFullEmail();
+        var usages = new Dictionary<Guid, UsageSnapshot?>();
+        foreach (var profile in profiles)
+            usages[profile.Id] = await _repository.GetLatestUsageAsync(profile.Id);
+
+        var forecastPoints = (await _repository.GetUsageHistoryAsync()).ToList();
+        foreach (var profile in profiles)
+        {
+            var usage = usages[profile.Id];
+            if (usage is null) continue;
+            foreach (var window in usage.Windows.Where(x => x.PercentLeft.HasValue))
+            {
+                forecastPoints.Add(new QuotaHistoryPoint(
+                    profile.Id, profile.DisplayName, profile.Provider, profile.Color,
+                    window.Kind, window.WindowSeconds, window.PercentLeft!.Value,
+                    window.ResetAt, usage.FetchedAt, window.Source));
+            }
+        }
+        var analyses = AnalyticsDataCalculator.AnalyzeForecasts(forecastPoints, english: L10n.IsEnglish);
+
+        var rows = new List<AccountRowViewModel>();
+        foreach (var profile in profiles)
+        {
+            var apiActive = profile.Provider switch
+            {
+                AccountProvider.Antigravity => apiProfiles.Any(x => x.IsActiveAntigravity),
+                AccountProvider.Claude => apiProfiles.Any(x => x.IsActiveClaude),
+                _ => apiProfiles.Any(x => x.IsActiveCodex)
+            };
+            var usage = usages[profile.Id];
+            var currentKinds = usage?.Windows.Select(x => x.Kind).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+            var profileAnalyses = analyses
+                .Where(x => x.ProfileId == profile.Id && (currentKinds.Count == 0 || currentKinds.Contains(x.Kind)))
+                .ToList();
+            var forecasts = new List<AccountForecastViewModel>();
+            foreach (var analysis in profileAnalyses)
+            {
+                forecasts.Add(new AccountForecastViewModel(
+                    analysis,
+                    AnalyticsDataCalculator.GetFriendlyWindow(analysis.Kind, L10n.IsEnglish),
+                    L10n.IsEnglish));
+            }
+
+            rows.Add(new AccountRowViewModel(
+                profile, usage, L10n.IsEnglish, apiActive, showFullEmail, forecasts: forecasts));
+        }
+        return rows;
+    }
+
+    public async Task RefreshAllAsync()
+    {
+        _setBusy?.Invoke(true);
+        _setStatusMessage?.Invoke(T("Обновляем лимиты...", "Refreshing usage..."));
+        try
+        {
+            await _usageRefresh.RefreshAllAsync();
+            var apiProfiles = await _apiConnections.GetAllAsync();
+            if (apiProfiles.Count > 0)
+            {
+                var apiTasks = apiProfiles.Select(async p =>
+                {
+                    try { await _apiConnections.RefreshUsageAsync(p.Id); } catch { }
+                });
+                await Task.WhenAll(apiTasks);
+                await ReloadOfficialApiUsageAsync();
+            }
+            await TouchLiveProfilesAsync();
+            LastUpdatedText = T("Данные обновлены: ", "Updated: ") + DateTime.Now.ToString("HH:mm");
+            _setStatusMessage?.Invoke(T("Лимиты обновлены", "Usage updated"));
+            await ReloadProfilesAsync();
+        }
+        catch (Exception ex)
+        {
+            _setStatusMessage?.Invoke(T("Не удалось обновить лимиты: ", "Could not refresh usage: ") + ex.Message);
+        }
+        finally
+        {
+            _setBusy?.Invoke(false);
+        }
+    }
+
+    public async Task RefreshOneAsync(AccountRowViewModel row)
+    {
+        _setBusy?.Invoke(true);
+        _setStatusMessage?.Invoke(T($"Обновляем «{row.Profile.DisplayName}»...", $"Refreshing “{row.Profile.DisplayName}”..."));
+        try
+        {
+            await _usageRefresh.RefreshOneAsync(row.Profile.Id);
+            await TouchLiveProfilesAsync();
+            LastUpdatedText = T("Данные обновлены: ", "Updated: ") + DateTime.Now.ToString("HH:mm");
+            _setStatusMessage?.Invoke(T($"Лимиты «{row.Profile.DisplayName}» обновлены", $"Usage for “{row.Profile.DisplayName}” updated"));
+            await ReloadProfilesAsync();
+        }
+        catch (Exception ex)
+        {
+            _setStatusMessage?.Invoke(T("Не удалось обновить лимиты: ", "Could not refresh usage: ") + ex.Message);
+        }
+        finally
+        {
+            _setBusy?.Invoke(false);
+        }
+    }
+
+    public async Task RepairSessionAsync(AccountRowViewModel row)
+    {
+        if (!row.CanRepair)
+        {
+            throw new InvalidOperationException(T(
+                "Для этого аккаунта восстановление сессии не требуется.",
+                "This account does not require session repair."));
+        }
+
+        _setBusy?.Invoke(true);
+        _setStatusMessage?.Invoke(T(
+            $"Открываем вход для «{row.Profile.DisplayName}»...",
+            $"Opening sign-in for “{row.Profile.DisplayName}”..."));
+        try
+        {
+            switch (row.Profile.Provider)
+            {
+                case AccountProvider.Codex:
+                    await _processes.LaunchLoginAsync();
+                    _setStatusMessage?.Invoke(T(
+                        "Завершите вход в Codex. После этого обновите лимиты.",
+                        "Complete Codex sign-in, then refresh usage."));
+                    break;
+                case AccountProvider.Claude:
+                    await StartClaudeLoginAsync(row);
+                    break;
+                case AccountProvider.Antigravity:
+                    await _antigravity.LaunchLoginAsync();
+                    _setStatusMessage?.Invoke(T(
+                        "Войдите в текущий аккаунт Antigravity, затем обновите лимиты.",
+                        "Sign in to the current Antigravity account, then refresh usage."));
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _setStatusMessage?.Invoke(T("Не удалось открыть вход: ", "Could not open sign-in: ") + ex.Message);
+            throw;
+        }
+        finally
+        {
+            _setBusy?.Invoke(false);
+        }
+    }
+
+    public async Task StartClaudeLoginAsync(AccountRowViewModel row)
+    {
+        _setStatusMessage?.Invoke(T(
+            "Завершите вход в открывшемся окне. Лимиты обновятся автоматически.",
+            "Complete sign-in in the opened window. Usage will refresh automatically."));
+        _setBusy?.Invoke(true);
+        try
+        {
+            await _claude.LaunchLoginAsync();
+            await _claude.CaptureCurrentAsync(row.Profile.DisplayName, row.UserNote);
+            await _usageRefresh.RefreshOneAsync(row.Profile.Id);
+            await ReloadProfilesAsync();
+            LastUpdatedText = T("Данные обновлены: ", "Updated: ") + DateTime.Now.ToString("HH:mm");
+            _setStatusMessage?.Invoke(T("Вход Claude обновлён", "Claude sign-in updated"));
+        }
+        finally
+        {
+            _setBusy?.Invoke(false);
+        }
+    }
+
+    public async Task TouchLiveProfilesAsync()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var liveProfiles = new[]
+        {
+            await _switcher.GetLiveProfileAsync(),
+            await _claude.GetLiveProfileAsync(),
+            await _antigravity.GetLiveProfileAsync()
+        };
+
+        foreach (var live in liveProfiles.Where(x => x is not null).Cast<AccountProfile>())
+        {
+            if (!live.IsActive)
+                await _repository.SetActiveAsync(live.Id, now);
+            else
+                await _repository.UpsertProfileAsync(live with { LastUsedAt = now, UpdatedAt = now });
+        }
+    }
+
+    public async Task<SwitchResult> SwitchAsync(AccountRowViewModel row)
+    {
+        _onCancelAutoFailover?.Invoke();
+        if (!await _manualSwitchLock.WaitAsync(0))
+        {
+            return new SwitchResult(false, null, row.Profile.Id, null,
+                T("Другое переключение уже выполняется.", "Another switch is already in progress."));
+        }
+
+        row.IsSwitching = true;
+        _setBusy?.Invoke(true);
+        _dismissedMismatchProviders.Remove(row.Profile.Provider);
+        _setStatusMessage?.Invoke(T($"Переключаем на «{row.Profile.DisplayName}»...", $"Switching to “{row.Profile.DisplayName}”..."));
+
+        try
+        {
+            var providerName = row.Profile.Provider switch
+            {
+                AccountProvider.Antigravity => "Antigravity",
+                AccountProvider.Claude => "Claude",
+                _ => "Codex"
+            };
+
+            var progress = new Progress<SwitchProgress>(p =>
+            {
+                _setStatusMessage?.Invoke(p.Phase switch
+                {
+                    SwitchPhase.SavingCurrentSession => T("Сохранение текущей сессии...", "Saving current session..."),
+                    SwitchPhase.ClosingProcesses => T($"Закрытие {providerName}...", $"Closing {providerName}..."),
+                    SwitchPhase.RestoringTargetSession => T("Восстановление целевой сессии...", "Restoring target session..."),
+                    SwitchPhase.VerifyingAccount => T("Проверка аккаунта...", "Verifying account..."),
+                    SwitchPhase.LaunchingProcesses => T($"Запуск {providerName}...", $"Launching {providerName}..."),
+                    SwitchPhase.Completed => T("Переключение завершено", "Switch completed"),
+                    _ => T($"Переключаем на «{row.Profile.DisplayName}»...", $"Switching to “{row.Profile.DisplayName}”...")
+                });
+            });
+
+            if (row.Profile.Provider == AccountProvider.Antigravity && _antigravity.IsRunning())
+                await _antigravity.StopAsync();
+            else if (row.Profile.Provider == AccountProvider.Claude && _claude.IsRunning())
+                await _claude.StopAsync();
+
+            await _apiConnections.DeactivateAsync(row.Profile.Provider switch
+            {
+                AccountProvider.Antigravity => ApiTarget.Antigravity,
+                AccountProvider.Claude => ApiTarget.Claude,
+                _ => ApiTarget.Codex
+            });
+
+            var launchAfterSwitch = _getLaunchAfterSwitch();
+            var result = row.Profile.Provider switch
+            {
+                AccountProvider.Antigravity => await _antigravity.SwitchAsync(row.Profile.Id, launchAfterSwitch, progress),
+                AccountProvider.Claude => await _claude.SwitchAsync(row.Profile.Id, launchAfterSwitch, progress),
+                _ => await _switcher.SwitchAsync(row.Profile.Id, true, progress)
+            };
+
+            if (result.Success)
+            {
+                _setStatusMessage?.Invoke(T($"Переключено на «{row.Profile.DisplayName}»", $"Switched to “{row.Profile.DisplayName}”"));
+                var switchedProfile = await _repository.GetProfileAsync(row.Profile.Id);
+                if (switchedProfile is not null)
+                {
+                    var notification = _notificationDetector.DetectAccountSwitch(switchedProfile, DateTimeOffset.UtcNow);
+                    if (notification is not null) await _notificationDispatcher.DispatchAsync([notification]);
+                }
+                if (row.Profile.Provider == AccountProvider.Codex)
+                {
+                    await _usageRefresh.RefreshAllAsync();
+                    if (launchAfterSwitch)
+                    {
+                        ((IProgress<SwitchProgress>)progress).Report(new SwitchProgress(SwitchPhase.LaunchingProcesses, AccountProvider.Codex));
+                        await _processes.LaunchAsync();
+                    }
+                }
+                await ReloadProfilesAsync();
+                if (_onHistoryUpdated is not null) await _onHistoryUpdated();
+                _ = CheckLiveMismatchAsync();
+            }
+            else
+            {
+                _setStatusMessage?.Invoke(result.Message);
+                await ReloadProfilesAsync();
+                _ = CheckLiveMismatchAsync();
+            }
+            return result;
+        }
+        finally
+        {
+            row.IsSwitching = false;
+            _setBusy?.Invoke(false);
+            _manualSwitchLock.Release();
+        }
+    }
+
+    public async Task DeleteAsync(AccountRowViewModel row)
+    {
+        var id = row.Profile.Id;
+        var avatarPath = row.Profile.GetAvatarPath();
+
+        await Task.Run(async () =>
+        {
+            await _vault.DeleteAsync(id);
+            await _repository.DeleteProfileAsync(id);
+            try { if (!string.IsNullOrWhiteSpace(avatarPath) && File.Exists(avatarPath)) File.Delete(avatarPath); } catch { }
+        });
+        _setStatusMessage?.Invoke(T("Аккаунт, сессия и вся его история удалены", "Account, session, and all of its history were deleted"));
+        await ReloadProfilesAsync();
+        if (_onHistoryUpdated is not null) await _onHistoryUpdated();
+    }
+
+    public async Task TogglePauseAsync(AccountRowViewModel row)
+    {
+        var willBePaused = !row.IsPaused;
+        var updatedProfile = row.Profile.WithPaused(willBePaused);
+        await _repository.UpsertProfileAsync(updatedProfile);
+        var eventName = willBePaused ? "pause" : "resume";
+        var msg = willBePaused
+            ? T($"Приостановлен аккаунт «{row.Profile.DisplayName}»", $"Paused account “{row.Profile.DisplayName}”")
+            : T($"Возобновлен аккаунт «{row.Profile.DisplayName}»", $"Resumed account “{row.Profile.DisplayName}”");
+        await _repository.AddHistoryAsync(eventName, row.Profile.Id, willBePaused ? $"Paused account {row.Profile.DisplayName}" : $"Resumed account {row.Profile.DisplayName}", true);
+        _setStatusMessage?.Invoke(msg);
+        await ReloadProfilesAsync();
+        if (_onHistoryUpdated is not null) await _onHistoryUpdated();
+    }
+
+    public async Task ToggleExcludeFromAutoFailoverAsync(AccountRowViewModel row)
+    {
+        var newExcluded = !row.IsExcludedFromAutoFailover;
+        var updatedProfile = row.Profile.WithExcludeFromAutoFailover(newExcluded);
+        await _repository.UpsertProfileAsync(updatedProfile);
+        _setStatusMessage?.Invoke(newExcluded
+            ? T($"«{row.Profile.DisplayName}» исключён из авто-переключения", $"“{row.Profile.DisplayName}” excluded from Auto-Failover")
+            : T($"«{row.Profile.DisplayName}» включён в авто-переключение", $"“{row.Profile.DisplayName}” included in Auto-Failover"));
+        await ReloadProfilesAsync();
+    }
+
+    public async Task ToggleTrayVisibilityAsync(AccountRowViewModel row)
+    {
+        var hidden = !row.Profile.IsHiddenFromTray();
+        await _repository.UpsertProfileAsync(row.Profile.WithHiddenFromTray(hidden));
+        _setStatusMessage?.Invoke(hidden
+            ? T($"«{row.Profile.DisplayName}» скрыт из трея", $"“{row.Profile.DisplayName}” hidden from the tray")
+            : T($"«{row.Profile.DisplayName}» снова показан в трее", $"“{row.Profile.DisplayName}” shown in the tray"));
+        await ReloadProfilesAsync();
+    }
+
+    public async Task ToggleTrayQuotaVisibilityAsync(TrayQuotaVisibilityOptionViewModel option)
+    {
+        var hidden = option.IsVisible;
+        await _repository.UpsertProfileAsync(option.Profile.WithTrayQuotaGroupHidden(option.GroupKey, hidden));
+        _setStatusMessage?.Invoke(hidden
+            ? T($"Лимиты {option.Label} скрыты из трея", $"{option.Label} usage hidden from the tray")
+            : T($"Лимиты {option.Label} снова показаны в трее", $"{option.Label} usage shown in the tray"));
+        await ReloadProfilesAsync();
+    }
+
+    public async Task ToggleAppQuotaVisibilityAsync(AppQuotaVisibilityOptionViewModel option)
+    {
+        var hidden = option.IsVisible;
+        await _repository.UpsertProfileAsync(option.Profile.WithAppQuotaGroupHidden(option.GroupKey, hidden));
+        _setStatusMessage?.Invoke(hidden
+            ? T($"Лимиты {option.Label} скрыты в приложении", $"{option.Label} usage hidden in the app")
+            : T($"Лимиты {option.Label} снова показаны в приложении", $"{option.Label} usage shown in the app"));
+        await ReloadProfilesAsync();
+    }
+
+    public async Task RenameAsync(AccountRowViewModel row, string name, string email, string note)
+    {
+        var edited = (row.Profile with { Email = email.Trim(), Note = note.Trim() }).WithManualDisplayName(name);
+        await _repository.UpsertProfileAsync(edited);
+        if (_identityService is not null) await _identityService.RefreshAsync(row.Profile.Id, force: true);
+        await ReloadProfilesAsync();
+    }
+
+    public async Task RefreshDueIdentitiesAsync()
+    {
+        if (_identityService is null) return;
+        _nextIdentitySweepAt = DateTimeOffset.UtcNow.AddHours(1);
+        await _identityService.RefreshDueAsync();
+        await ReloadProfilesAsync();
+    }
+
+    public Task TryRefreshDueIdentitiesAsync()
+    {
+        if (_identityService is null || DateTimeOffset.UtcNow < _nextIdentitySweepAt)
+            return Task.CompletedTask;
+        _nextIdentitySweepAt = DateTimeOffset.UtcNow.AddHours(1);
+        return RefreshDueIdentitiesAsync();
+    }
+
+    public async Task RefreshIdentityByFingerprintAsync(string fingerprint)
+    {
+        if (_identityService is null || string.IsNullOrWhiteSpace(fingerprint)) return;
+        var profile = await _repository.FindByFingerprintAsync(fingerprint);
+        if (profile is null) return;
+        await _identityService.RefreshAsync(profile.Id, force: true);
+        await ReloadProfilesAsync();
+    }
+
+    public async Task SaveManualUsageAsync(AccountRowViewModel row, IReadOnlyList<QuotaWindow> windows)
+    {
+        if (windows.Count == 0) return;
+        var latest = await _repository.GetLatestUsageAsync(row.Profile.Id);
+        var existing = latest?.Windows ?? row.AllQuotas.Select(x => x.Window).ToArray();
+        var merged = MergeManualUsageWindows(existing, windows);
+        await _repository.SaveUsageAsync(new UsageSnapshot(
+            row.Profile.Id,
+            merged,
+            DateTimeOffset.UtcNow, true, T("Изменено вручную", "Edited manually"), row.PlanType));
+        _setStatusMessage?.Invoke(T($"Лимиты «{row.Profile.DisplayName}» обновлены вручную", $"Usage for “{row.Profile.DisplayName}” updated manually"));
+        LastUpdatedText = T("Данные обновлены: ", "Updated: ") + DateTime.Now.ToString("HH:mm");
+        await ReloadProfilesAsync();
+    }
+
+    public static IReadOnlyList<QuotaWindow> MergeManualUsageWindows(
+        IReadOnlyList<QuotaWindow> existing,
+        IReadOnlyList<QuotaWindow> edited)
+    {
+        var replacements = edited.ToDictionary(x => x.Kind, StringComparer.OrdinalIgnoreCase);
+        var merged = existing
+            .Select(x => replacements.Remove(x.Kind, out var replacement) ? replacement : x)
+            .ToList();
+        merged.AddRange(replacements.Values);
+        return merged;
+    }
+
+    public async Task CheckLiveMismatchAsync()
+    {
+        var version = Interlocked.Increment(ref _liveCheckVersion);
+        var targetProvider = SelectedProvider;
+        try
+        {
+            var detected = await _liveSessionDetector.DetectAsync(targetProvider, fetchUsage: false);
+            if (version != Volatile.Read(ref _liveCheckVersion) || targetProvider != SelectedProvider)
+                return;
+
+            if (detected is not null && detected.IsSaveable)
+            {
+                if (detected.IsMismatch)
+                {
+                    LiveMismatch = new DetectedLiveSessionViewModel(detected, L10n.IsEnglish, _getShowFullEmail());
+                }
+                else
+                {
+                    LiveMismatch = null;
+                    _dismissedMismatchProviders.Remove(targetProvider);
+                }
+                HasUnsavedLiveSession = detected.MatchedProfile is null;
+            }
+            else
+            {
+                LiveMismatch = null;
+                HasUnsavedLiveSession = false;
+                _dismissedMismatchProviders.Remove(targetProvider);
+            }
+        }
+        catch
+        {
+            if (version == Volatile.Read(ref _liveCheckVersion) && targetProvider == SelectedProvider)
+            {
+                LiveMismatch = null;
+                HasUnsavedLiveSession = false;
+            }
+        }
+        finally
+        {
+            if (version == Volatile.Read(ref _liveCheckVersion) && targetProvider == SelectedProvider)
+            {
+                OnPropertyChanged(nameof(LiveMismatch));
+                OnPropertyChanged(nameof(ShowLiveMismatchBanner));
+                OnPropertyChanged(nameof(ProviderStatus));
+            }
+        }
+    }
+
+    public void DismissLiveMismatch()
+    {
+        _dismissedMismatchProviders.Add(SelectedProvider);
+        OnPropertyChanged(nameof(ShowLiveMismatchBanner));
+        OnPropertyChanged(nameof(ProviderStatus));
+    }
+
+    public async Task ImportLiveMismatchAsync()
+    {
+        if (LiveMismatch is null || !LiveMismatch.Session.IsSaveable) return;
+        _setBusy?.Invoke(true);
+        _setStatusMessage?.Invoke(T("Импортируем сессию с ПК...", "Importing live session from PC..."));
+        try
+        {
+            var imported = await _liveSessionDetector.ImportDetectedSessionAsync(LiveMismatch.Session);
+            _dismissedMismatchProviders.Remove(SelectedProvider);
+            LiveMismatch = null;
+            OnPropertyChanged(nameof(ShowLiveMismatchBanner));
+            _setStatusMessage?.Invoke(T($"Сессия «{imported.DisplayName}» успешно импортирована", $"Session “{imported.DisplayName}” imported successfully"));
+            await ReloadProfilesAsync();
+            if (_onHistoryUpdated is not null) await _onHistoryUpdated();
+        }
+        catch (Exception ex)
+        {
+            _setStatusMessage?.Invoke(T("Не удалось импортировать сессию: ", "Could not import session: ") + ex.Message);
+        }
+        finally
+        {
+            _setBusy?.Invoke(false);
+        }
+    }
+
+    public void OnUiTick(bool shuttingDown)
+    {
+        if (shuttingDown) return;
+        var now = DateTimeOffset.UtcNow;
+        if (_identityService is not null && now >= _nextIdentitySweepAt)
+        {
+            _ = TryRefreshDueIdentitiesAsync();
+        }
+        foreach (var row in Accounts)
+            foreach (var quota in row.AllQuotas)
+                quota.NotifyTick();
+
+        List<Guid>? toRefresh = null;
+        foreach (var row in Accounts)
+        {
+            if (row.IsPaused) continue;
+            var fetched = row.UsageFetchedAt;
+            foreach (var quota in row.AllQuotas)
+            {
+                if (quota.Window.ResetAt is not { } r) continue;
+                var reset = r.RoundToNearestMinute();
+                if (reset > now) continue;
+                if (fetched is not null && fetched >= reset) continue;
+                var key = $"{row.Profile.Id}:{quota.Window.Kind}:{reset:O}";
+                if (!_autoRefreshedResets.Add(key)) continue;
+                (toRefresh ??= []).Add(row.Profile.Id);
+                break;
+            }
+        }
+        if (_autoRefreshedResets.Count > 300) _autoRefreshedResets.Clear();
+        if (toRefresh is null) return;
+
+        foreach (var id in toRefresh)
+        {
+            _ = Task.Run(async () => { try { await _usageRefresh.RefreshOneAsync(id); } catch { } });
+        }
+    }
+
+    public void NotifyLanguageChanged()
+    {
+        OnPropertyChanged(nameof(PageTitle));
+        OnPropertyChanged(nameof(AddAccountText));
+        OnPropertyChanged(nameof(NoAccountsTitle));
+        OnPropertyChanged(nameof(NoAccountsHelpText));
+        OnPropertyChanged(nameof(RefreshText));
+        OnPropertyChanged(nameof(ProviderStatus));
+        OnPropertyChanged(nameof(OfficialApiText));
+        OnPropertyChanged(nameof(ShowOfficialApi));
+    }
+
+    private static string T(string ru, string en) => L10n.IsEnglish ? en : ru;
+}
+
+public sealed class AccountForecastViewModel
+{
+    public AccountForecastViewModel(WindowActiveBurnAnalysis analysis, string label, bool english)
+    {
+        Source = analysis.ForecastSource;
+        Kind = analysis.Kind;
+        Label = label;
+        Value = AnalyticsDataCalculator.FormatActiveWorkRemaining(analysis.ActiveWorkRemaining, english);
+        HasRemainingEstimate = analysis.ActiveWorkRemaining is not null;
+        FullQuotaValue = analysis.EffectiveForecastBurnRatePerHour is > 0.05
+            ? AnalyticsDataCalculator.FormatActiveWorkRemaining(
+                TimeSpan.FromHours(Math.Min(100.0 / analysis.EffectiveForecastBurnRatePerHour.Value, 2400.0)),
+                english)
+            : "";
+        IsEstimated = Source == ForecastSource.ProviderEstimate;
+        Tooltip = analysis.Explanation;
+    }
+
+    public ForecastSource Source { get; }
+    public string Kind { get; }
+    public string Label { get; }
+    public string Value { get; }
+    public string FullQuotaValue { get; }
+    public bool HasRemainingEstimate { get; }
+    public string Tooltip { get; }
+    public bool IsEstimated { get; }
+    public string SourceMarker => Source switch
+    {
+        ForecastSource.ProviderEstimate => " · est.",
+        ForecastSource.HistoricalAccount => " · avg.",
+        _ => ""
+    };
+    public string Foreground => Source switch
+    {
+        ForecastSource.ProviderEstimate => "#9AA4AA",
+        ForecastSource.HistoricalAccount => "#B7C0C5",
+        ForecastSource.None => "#9AA4AA",
+        _ => "#75D69C"
+    };
+    public string BorderBrush => Source == ForecastSource.ProviderEstimate ? "#6B7378" : "#1C4D3B";
+    public string Background => Source == ForecastSource.ProviderEstimate ? "#171B1D" : "#122A1E";
+}
+
+public sealed record TrayQuotaVisibilityOptionViewModel(
+    AccountProfile Profile,
+    string GroupKey,
+    string Label,
+    bool IsVisible);
+
+public sealed record AppQuotaVisibilityOptionViewModel(
+    AccountProfile Profile,
+    string GroupKey,
+    string Label,
+    bool IsVisible);
+
+public sealed partial class AccountRowViewModel(
+    AccountProfile profile,
+    UsageSnapshot? usage,
+    bool english = false,
+    bool apiActive = false,
+    bool showFullEmail = false,
+    RecommendationCandidate? candidateInfo = null,
+    bool isRecommended = false,
+    string activeWorkRemainingText = "",
+    string activeWorkRemainingTooltip = "",
+    IReadOnlyList<AccountForecastViewModel>? forecasts = null) : ObservableObject
+{
+    [ObservableProperty] private bool showFullEmail = showFullEmail;
+    partial void OnShowFullEmailChanged(bool value)
+    {
+        OnPropertyChanged(nameof(EmailText));
+    }
+
+    [ObservableProperty] private bool _isSwitching;
+    public string SwitchButtonText => IsSwitching ? T("Переключение...", "Switching…") : T("Переключить", "Switch");
+    partial void OnIsSwitchingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(SwitchButtonText));
+        OnPropertyChanged(nameof(CanSwitch));
+    }
+    public bool CanSwitch => !IsCurrentlyUsed && !IsSwitching && !CanRepair;
+
+    public RecommendationCandidate? CandidateInfo { get; } = candidateInfo;
+    public AccountProfile Profile { get; } = profile;
+    public string AvatarColor => AccountVisualColor.For(Profile.Id, Profile.Provider);
+    public DateTimeOffset? UsageFetchedAt => usage?.FetchedAt;
+    public bool IsCurrentlyUsed => Profile.IsActive && !apiActive;
+    private readonly IReadOnlyList<QuotaRowViewModel> _allQuotas = OrderQuotas(profile, usage?.Windows, english, usage?.FetchedAt, forecasts);
+    public IReadOnlyList<QuotaRowViewModel> AllQuotas => _allQuotas;
+    public IReadOnlyList<QuotaRowViewModel> Quotas => _allQuotas
+        .Where(x => !Profile.IsAppQuotaGroupHidden(Profile.GetTrayQuotaGroup(x.Kind)))
+        .ToArray();
+    public string PlanType { get; } = AccountPlanMapper.ExtractPlan(profile, usage);
+    public AccountPlanPresentation PlanPresentation => AccountPlanMapper.GetPresentation(PlanType, Profile.Provider);
+    public string PlanDisplayName => PlanPresentation.GetDisplayName(english);
+    public string PlanBadgeText => PlanPresentation.BadgeText;
+    public bool HasPlanType => !string.IsNullOrWhiteSpace(PlanType) && !string.IsNullOrWhiteSpace(PlanBadgeText);
+    public bool IsPaidPlan => PlanPresentation.IsPaid;
+    public string SubscriptionText => PlanPresentation.GetSubscriptionText(english);
+    public string SubscriptionColor => PlanPresentation.BadgeColorHex;
+    public string SubscriptionBgColor => PlanPresentation.BadgeBgHex;
+    public string SubscriptionBorderColor => PlanPresentation.BadgeBorderHex;
+    public string SubscriptionWeight => PlanPresentation.IsPaid ? "SemiBold" : "Normal";
+
+    public string LastUsed => Profile.LastUsedAt.HasValue
+        ? FreshnessFormatter.FormatTimeAgo(Profile.LastUsedAt.Value, english)
+        : (english ? "Never" : "Никогда");
+
+    public string FormattedSessionInfo
+    {
+        get
+        {
+            var lu = LastUsed;
+            var src = SessionSource;
+            if (string.IsNullOrWhiteSpace(src) || src is "Codex" or "Claude" or "Antigravity")
+                return english ? $"Last used: {lu}" : $"Исп.: {lu}";
+            return english ? $"Last used: {lu}  ·  {src}" : $"Исп.: {lu}  ·  {src}";
+        }
+    }
+
+    public string Initials => string.Concat(Profile.DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(x => char.ToUpperInvariant(x[0])));
+    public string AvatarPath => Profile.GetAvatarPath();
+    public bool HasAvatar => !string.IsNullOrWhiteSpace(AvatarPath) && File.Exists(AvatarPath);
+    public AccountStatusPresentation StatusPresentation => AccountStatusMapper.GetPresentation(Profile.Status, IsCurrentlyUsed, Profile.IsPaused);
+    public string StatusText => StatusPresentation.GetText(english);
+    public string StatusIcon => StatusPresentation.Glyph;
+    public string StatusColor => StatusPresentation.ColorHex;
+    public bool HasNoQuotas => Quotas.Count == 0;
+    public bool RequiresLogin => Profile.Status is AccountStatus.ReauthRequired or AccountStatus.MissingCredentials;
+    public bool ShowQuotas => !RequiresLogin && Quotas.Count > 0;
+    public bool ShowNoQuotas => !RequiresLogin && Quotas.Count == 0 && !ShowAntigravityOpenIde;
+
+    public bool IsRecommended { get; } = isRecommended && !profile.IsActive;
+    public string RecommendedBadgeText => english ? "Rec." : "Рек.";
+    public string RecommendationExplanation => CandidateInfo?.FormatExplanation(english) ?? (IsRecommended ? (english ? "Recommended fallback account" : "Рекомендуемый резервный аккаунт") : "");
+    public string ActiveWorkRemainingText { get; } = activeWorkRemainingText;
+    public string ActiveWorkRemainingTooltip { get; } = activeWorkRemainingTooltip;
+    public bool HasActiveWorkRemaining => !string.IsNullOrWhiteSpace(ActiveWorkRemainingText);
+    public IReadOnlyList<AccountForecastViewModel> Forecasts { get; } = forecasts ?? [];
+    public bool HasForecasts => Forecasts.Count > 0;
+
+    public bool AntigravityNeedsIde => IsAntigravity && (usage is null || !usage.Success);
+    public bool ShowAntigravityOpenIde => !RequiresLogin && AntigravityNeedsIde && (IsCurrentlyUsed || Quotas.Count == 0);
+    public bool AntigravityLiveElsewhere =>
+        usage?.Message?.Contains("другой аккаунт", StringComparison.OrdinalIgnoreCase) == true;
+    public bool ShowAntigravityOpenIdeButton => IsCurrentlyUsed && ShowAntigravityOpenIde;
+    public string AntigravityOpenIdeTitle => AntigravityLiveElsewhere && !IsCurrentlyUsed
+        ? T("В IDE открыт другой аккаунт", "Another account is open in the IDE")
+        : T("Antigravity IDE закрыта", "Antigravity IDE is closed");
+    private string CachedAsOfSuffix => usage is not null && usage.FetchedAt > DateTimeOffset.UnixEpoch
+        ? (english ? $" (as of {usage.FetchedAt.ToLocalTime():HH:mm})" : $" (на {usage.FetchedAt.ToLocalTime():HH:mm})")
+        : "";
+    public string AntigravityOpenIdeMessage => Quotas.Count > 0
+        ? AntigravityLiveElsewhere
+            ? (english
+                ? $"Showing saved data{CachedAsOfSuffix}. Switch to this account in Antigravity IDE to refresh its limits."
+                : $"Показаны сохранённые данные{CachedAsOfSuffix}. Переключитесь на этот аккаунт в Antigravity IDE, чтобы обновить его лимиты.")
+            : (english
+                ? $"Showing saved data{CachedAsOfSuffix}. Open Antigravity IDE to refresh the limits."
+                : $"Показаны сохранённые данные{CachedAsOfSuffix}. Откройте Antigravity IDE, чтобы обновить лимиты.")
+        : T("Откройте Antigravity IDE, чтобы увидеть актуальные лимиты.",
+            "Open Antigravity IDE to see current limits.");
+    public string AntigravityOpenIdeButton => T("Открыть IDE", "Open IDE");
+    public string RequiresLoginTitle => Profile.Status == AccountStatus.MissingCredentials ? T("Токен не добавлен", "Token not added") : T("Требуется вход", "Sign-in required");
+    public string RequiresLoginMessage => Profile.Status == AccountStatus.MissingCredentials
+        ? T("Добавьте токен или авторизуйтесь в аккаунте.", "Add a token or sign in to the account.")
+        : T("Войдите в аккаунт для получения актуальных лимитов.", "Sign in to retrieve current limits.");
+    public bool IsAntigravity => Profile.Provider == AccountProvider.Antigravity;
+    public bool IsClaude => Profile.Provider == AccountProvider.Claude;
+    public bool IsCodex => Profile.Provider == AccountProvider.Codex;
+    public bool CanRepair => !apiActive && RequiresLogin;
+    public string RepairButtonText => IsCurrentlyUsed
+        ? T("Войти заново", "Sign in again")
+        : T("Исправить", "Fix");
+    public bool HasEmail => !string.IsNullOrWhiteSpace(Profile.Email) && !Profile.Email.Equals("antigravity.user@google.com", StringComparison.OrdinalIgnoreCase);
+    public string EmailText => HasEmail ? (ShowFullEmail ? Profile.Email : IdentityMasker.MaskEmail(Profile.Email)) : "";
+    public string SessionComponents => Profile.Provider switch
+    {
+        AccountProvider.Antigravity => $"{(Metadata(Profile.Note, "ide") == "True" ? "Antigravity IDE" : "")}{(Metadata(Profile.Note, "ide") == "True" && Metadata(Profile.Note, "desktop") == "True" ? "  ·  " : "")}{(Metadata(Profile.Note, "desktop") == "True" ? "Antigravity Desktop" : "")}",
+        AccountProvider.Claude => $"{(Metadata(Profile.Note, "desktop") == "True" ? "Claude Desktop" : "")}{(Metadata(Profile.Note, "desktop") == "True" && Metadata(Profile.Note, "code") == "True" ? "  ·  " : "")}{(Metadata(Profile.Note, "code") == "True" ? "Claude Code" : "")}",
+        _ => "Codex"
+    };
+    public string SessionSource => Profile.Provider switch
+    {
+        AccountProvider.Antigravity => (Metadata(Profile.Note, "ide"), Metadata(Profile.Note, "desktop")) switch
+        {
+            ("True", "True") => "IDE + Desktop",
+            ("True", _) => "IDE",
+            (_, "True") => "Desktop",
+            _ => "Antigravity"
+        },
+        AccountProvider.Claude => (Metadata(Profile.Note, "desktop"), Metadata(Profile.Note, "code")) switch
+        {
+            ("True", "True") => "Desktop + Code",
+            ("True", _) => "Desktop",
+            (_, "True") => "Code",
+            _ => "Claude"
+        },
+        _ => "Codex"
+    };
+    public string UserNote => Metadata(Profile.Note, "note");
+    public bool IsPaused => Profile.IsPaused;
+    public string TogglePauseText => IsPaused
+        ? T("Возобновить аккаунт", "Resume account")
+        : T("Приостановить аккаунт", "Pause account");
+    public string TogglePauseTooltip => english
+        ? "Skip automatic refresh and automation until resumed."
+        : "Приостановить автоматическое обновление и участие в автоматизации.";
+    public bool IsExcludedFromAutoFailover => Profile.IsExcludedFromAutoFailover();
+    public string AutoFailoverExclusionText => IsExcludedFromAutoFailover
+        ? T("Включить в авто-переключение", "Include in Auto-Failover")
+        : T("Исключить из авто-переключения", "Exclude from Auto-Failover");
+    public string AutoFailoverExclusionTooltip => english
+        ? "Keep this account active normally, but never choose it automatically for Auto-Failover."
+        : "Использовать вручную в обычном режиме, но никогда не выбирать автоматически при сбое.";
+    public bool IsShownInTray => !Profile.IsHiddenFromTray();
+    public string ShowInTrayText => T("Показывать аккаунт в трее", "Show account in tray");
+    public string TrayQuotaVisibilityText => T("Лимиты в трее", "Usage shown in tray");
+    public IReadOnlyList<TrayQuotaVisibilityOptionViewModel> TrayQuotaVisibilityOptions => AllQuotas
+        .GroupBy(x => Profile.GetTrayQuotaGroup(x.Kind), StringComparer.OrdinalIgnoreCase)
+        .Select(group => new TrayQuotaVisibilityOptionViewModel(
+            Profile,
+            group.Key,
+            Profile.Provider == AccountProvider.Antigravity && group.Key == "gemini"
+                ? "Gemini"
+                : Profile.Provider == AccountProvider.Antigravity && group.Key == "claude"
+                    ? "Claude"
+                    : group.First().Label,
+            !Profile.IsTrayQuotaGroupHidden(group.Key)))
+        .ToArray();
+    public bool HasTrayQuotaVisibilityOptions => TrayQuotaVisibilityOptions.Count > 0;
+    public string AppQuotaVisibilityText => T("Лимиты в приложении", "Usage shown in app");
+    public string DeleteCompletelyText => T("Удалить аккаунт полностью…", "Delete account completely…");
+    public IReadOnlyList<AppQuotaVisibilityOptionViewModel> AppQuotaVisibilityOptions => AllQuotas
+        .GroupBy(x => Profile.GetTrayQuotaGroup(x.Kind), StringComparer.OrdinalIgnoreCase)
+        .Select(group => new AppQuotaVisibilityOptionViewModel(
+            Profile,
+            group.Key,
+            Profile.Provider == AccountProvider.Antigravity && group.Key == "gemini"
+                ? "Gemini"
+                : Profile.Provider == AccountProvider.Antigravity && group.Key == "claude"
+                    ? "Claude"
+                    : group.First().Label,
+            !Profile.IsAppQuotaGroupHidden(group.Key)))
+        .ToArray();
+    public bool HasAppQuotaVisibilityOptions => AppQuotaVisibilityOptions.Count > 0;
+    public string UsageState => usage is null ? T("Лимиты ещё не загружены", "Usage has not been loaded yet") : usage.Windows.Count == 0 ? usage.Message : "";
+    public string TrayUsageText => RequiresLogin
+        ? T("требуется вход", "sign-in required")
+        : Quotas.Count == 0
+            ? T("лимиты недоступны", "usage unavailable")
+            : string.Join("  |  ", Quotas.Select(x => x.TrayText));
+    public double RecommendationScore => CandidateInfo?.ExpiringQuotaOpportunity ?? (usage?.Windows.FirstOrDefault()?.PercentLeft ?? -1);
+
+    private static string Metadata(string note, string key) => note.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split('=', 2)).FirstOrDefault(x => x.Length == 2 && x[0].Equals(key, StringComparison.OrdinalIgnoreCase))?.ElementAtOrDefault(1) ?? "";
+    private static IReadOnlyList<QuotaRowViewModel> OrderQuotas(
+        AccountProfile profile,
+        IReadOnlyList<QuotaWindow>? windows,
+        bool english,
+        DateTimeOffset? fetchedAt = null,
+        IReadOnlyList<AccountForecastViewModel>? forecasts = null)
+    {
+        if (windows is null || windows.Count == 0) return [];
+        var visibleCount = windows.Count(x =>
+            !profile.IsAppQuotaGroupHidden(profile.GetTrayQuotaGroup(x.Kind)));
+        return windows
+            .OrderBy(GetFamilyOrder)
+            .ThenBy(x => x.WindowSeconds ?? double.MaxValue)
+            .Select(x => new QuotaRowViewModel(
+                x,
+                english,
+                fetchedAt,
+                forecasts?.FirstOrDefault(f => string.Equals(f.Kind, x.Kind, StringComparison.OrdinalIgnoreCase)),
+                compactRemainingText: visibleCount > 3))
+            .ToArray();
+    }
+
+    private static int GetFamilyOrder(QuotaWindow window)
+    {
+        var kind = window.Kind.ToLowerInvariant();
+        if (kind.StartsWith("gemini")) return 0;
+        if (kind.StartsWith("claude")) return 1;
+        if (kind.StartsWith("gpt") || kind.StartsWith("openai")) return 2;
+        return 3;
+    }
+
+    private string T(string ru, string en) => english ? en : ru;
+}
+
+public sealed class QuotaRowViewModel : ObservableObject
+{
+    private readonly bool _english;
+    private readonly AccountForecastViewModel? _forecast;
+    private readonly bool _compactRemainingText;
+    public QuotaRowViewModel(
+        QuotaWindow window,
+        bool english = false,
+        DateTimeOffset? fetchedAt = null,
+        AccountForecastViewModel? forecast = null,
+        bool compactRemainingText = false)
+    {
+        Window = window;
+        _english = english;
+        FetchedAt = fetchedAt;
+        _forecast = forecast;
+        _compactRemainingText = compactRemainingText;
+    }
+    public QuotaWindow Window { get; }
+    public DateTimeOffset? FetchedAt { get; }
+
+    public bool IsCached => Window.Source == QuotaSource.Cached;
+    public bool IsManual => Window.Source == QuotaSource.Manual;
+    public bool IsAutomatic => Window.Source == QuotaSource.Automatic;
+
+    public string FreshnessBadge => FreshnessFormatter.FormatFreshnessBadge(Window.Source, FetchedAt, _english);
+    public string FreshnessTooltip => FreshnessFormatter.FormatFreshnessTooltip(Window.Source, FetchedAt, _english);
+
+    public bool HasFreshnessBadge => IsCached || IsManual;
+    public bool HasReset => Window.ResetAt is { } r && r.RoundToNearestMinute() <= DateTimeOffset.UtcNow;
+    public bool IsAssumedReset => Window.Source == QuotaSource.Cached && Window.ResetAt is { } reset &&
+        reset.RoundToNearestMinute() <= DateTimeOffset.UtcNow &&
+        (!FetchedAt.HasValue || FetchedAt.Value < reset.RoundToNearestMinute());
+
+    public void NotifyTick()
+    {
+        OnPropertyChanged(nameof(ResetText));
+        OnPropertyChanged(nameof(TooltipText));
+        OnPropertyChanged(nameof(TrayText));
+        OnPropertyChanged(nameof(AccessibleText));
+        OnPropertyChanged(nameof(HasReset));
+        OnPropertyChanged(nameof(IsAssumedReset));
+        OnPropertyChanged(nameof(PercentLeft));
+        OnPropertyChanged(nameof(Progress));
+        OnPropertyChanged(nameof(IsCritical));
+        OnPropertyChanged(nameof(IsWarning));
+        OnPropertyChanged(nameof(QuotaTextColor));
+        OnPropertyChanged(nameof(QuotaTextWeight));
+        OnPropertyChanged(nameof(ProgressColor));
+        OnPropertyChanged(nameof(RemainingText));
+        OnPropertyChanged(nameof(HasForecast));
+        OnPropertyChanged(nameof(ForecastText));
+        OnPropertyChanged(nameof(ForecastForeground));
+        OnPropertyChanged(nameof(TrayPercentText));
+        OnPropertyChanged(nameof(TrayForecastText));
+        OnPropertyChanged(nameof(FreshnessBadge));
+        OnPropertyChanged(nameof(FreshnessTooltip));
+        OnPropertyChanged(nameof(HasFreshnessBadge));
+    }
+    public double? PercentLeft => IsAssumedReset ? 100.0 : Window.PercentLeft;
+    public double Progress => PercentLeft ?? 0;
+    public bool IsCritical => PercentLeft is <= 10;
+    public bool IsWarning => PercentLeft is > 10 and <= 25;
+    public string QuotaTextColor => IsAssumedReset ? "#C7A7FF" : IsCritical ? "#FF8A8A" : IsWarning ? "#F7C95C" : "#F2F4F5";
+    public string QuotaTextWeight => IsAssumedReset || IsCritical ? "SemiBold" : IsWarning ? "Medium" : "Normal";
+    public string ProgressColor => IsAssumedReset ? "#A855F7" : "#2F80ED";
+    public string Label => Window.Kind.ToLowerInvariant() switch
+    {
+        "gemini_5h" or "gemini_5_hour" or "gemini (5 ч)" or "gemini (5h)" or "gemini 5h" or "gemini: 5h" => T("Gemini (5ч)", "Gemini (5h)"),
+        "gemini_weekly" or "gemini_7d" or "gemini (неделя)" or "gemini (weekly)" or "gemini 7d" or "gemini week" or "gemini: weekly" => T("Gemini (7д)", "Gemini (7d)"),
+        "claude_gpt_5h" or "claude_5h" or "five_hour" or "5h" or "claude/gpt (5 ч)" or "claude/gpt (5h)" or "claude 5h" or "claude/gpt 5h" or "claude/gpt: 5h" => T("Claude (5ч)", "Claude (5h)"),
+        "claude_gpt_weekly" or "claude_weekly" or "seven_day" or "7d" or "claude/gpt (неделя)" or "claude/gpt (weekly)" or "claude 7d" or "claude/gpt 7d" or "claude/gpt week" or "claude/gpt: weekly" => T("Claude (7д)", "Claude (7d)"),
+        _ when Window.Kind.StartsWith("gemini", StringComparison.OrdinalIgnoreCase) =>
+            Window.WindowSeconds is <= 86400 and > 0 || Window.Kind.Contains("5h", StringComparison.OrdinalIgnoreCase) ? T("Gemini (5ч)", "Gemini (5h)") : T("Gemini (7д)", "Gemini (7d)"),
+        _ when Window.Kind.StartsWith("claude", StringComparison.OrdinalIgnoreCase) =>
+            Window.WindowSeconds is <= 86400 and > 0 || Window.Kind.Contains("5h", StringComparison.OrdinalIgnoreCase) ? T("Claude (5ч)", "Claude (5h)") : T("Claude (7д)", "Claude (7d)"),
+        _ => Window.WindowSeconds switch
+        {
+            >= 576000 and <= 691200 => T("7д", "7d"),
+            >= 2160000 and <= 2851200 => T("30д", "30d"),
+            > 0 and <= 86400 => _english ? $"{Math.Max(1, Math.Round(Window.WindowSeconds.Value / 3600)):0}h" : $"{Math.Max(1, Math.Round(Window.WindowSeconds.Value / 3600)):0}ч",
+            _ => Window.Kind.ToLowerInvariant() switch
+            {
+                "weekly" or "seven_day" or "7d" => T("7д", "7d"),
+                "monthly" or "30d" => T("30д", "30d"),
+                "five_hour" or "5h" => T("5ч", "5h"),
+                _ when !string.IsNullOrWhiteSpace(Window.Kind) && Window.Kind != "limit" => Window.Kind,
+                _ => T("Лимит", "Limit")
+            }
+        }
+    };
+    public string Kind => Window.Kind;
+    public string RemainingText => PercentLeft is null
+        ? T("остаток неизвестен", "remaining unknown")
+        : _compactRemainingText
+            ? FormatPercent(PercentLeft.Value)
+            : T($"осталось {FormatPercent(PercentLeft.Value)}", $"{FormatPercent(PercentLeft.Value)} remaining");
+    public bool HasForecast => _forecast is not null &&
+        _forecast.Source != ForecastSource.None &&
+        (IsAssumedReset ? !string.IsNullOrWhiteSpace(_forecast.FullQuotaValue) : _forecast.HasRemainingEstimate);
+    private string ForecastValue => IsAssumedReset ? _forecast?.FullQuotaValue ?? "" : _forecast?.Value ?? "";
+    public string ForecastText => HasForecast ? $"· {ForecastValue}" : "";
+    public string ForecastTooltip => HasForecast ? _forecast!.Tooltip : "";
+    public string ForecastForeground => HasForecast ? _forecast!.Foreground : "#9AA4AA";
+    public string ResetText => HasReset
+        ? T("лимит обновлён", "limit reset")
+        : (_english ? "reset " : "сброс ") + FormatTrayReset(Window.ResetAt);
+    public string SourceText => Window.Source switch
+    {
+        QuotaSource.Cached => FetchedAt > DateTimeOffset.UnixEpoch
+            ? (_english ? $"cached data ({FetchedAt.Value.ToLocalTime():HH:mm})" : $"сохранённые данные ({FetchedAt.Value.ToLocalTime():HH:mm})")
+            : (_english ? "cached data" : "сохранённые данные"),
+        QuotaSource.Manual => _english ? "entered manually" : "введено вручную",
+        _ => ""
+    };
+    public string TooltipText => $"{Label}: {RemainingText} · {ResetText} ({FormatAbsoluteReset(Window.ResetAt)}){(HasFreshnessBadge ? $" · {SourceText}" : "")}";
+    public string AccessibleText
+    {
+        get
+        {
+            var remaining = PercentLeft is null
+                ? (_english ? "remaining unknown" : "остаток неизвестен")
+                : PercentLeft is > 0 and < 1
+                    ? (_english ? "less than 1 percent remaining" : "осталось менее 1 процента")
+                    : (_english ? $"{PercentLeft:0} percent remaining" : $"осталось {PercentLeft:0} процентов");
+
+            var resetDesc = HasReset
+                ? (_english ? "limit reset" : "лимит обновлён")
+                : (_english ? $"resets in {FormatTrayReset(Window.ResetAt)}" : $"сброс через {FormatTrayReset(Window.ResetAt)}");
+
+            var sourceDesc = Window.Source == QuotaSource.Cached && FetchedAt > DateTimeOffset.UnixEpoch
+                ? (_english ? $", cached at {FetchedAt.Value.ToLocalTime():HH:mm}" : $", кэш от {FetchedAt.Value.ToLocalTime():HH:mm}")
+                : "";
+
+            var forecastDesc = HasForecast
+                ? (_english
+                    ? $", estimated active work remaining {ForecastValue}"
+                    : $", примерное оставшееся активное время {ForecastValue}")
+                : "";
+
+            return _english
+                ? $"{Label} quota, {remaining}{forecastDesc}, {resetDesc}{sourceDesc}."
+                : $"Квота {Label}, {remaining}{forecastDesc}, {resetDesc}{sourceDesc}.";
+        }
+    }
+    public string TrayText
+    {
+        get
+        {
+            return $"{TrayPercentText} — {TrayDetailText}";
+        }
+    }
+    public string TrayPercentText => PercentLeft is null ? "—" : FormatPercent(PercentLeft.Value);
+    public string TrayForecastText => HasForecast ? ForecastValue : "";
+    public string TrayDetailText
+    {
+        get
+        {
+            var reset = FormatTrayReset(Window.ResetAt);
+            var cachedSuffix = Window.Source == QuotaSource.Cached
+                ? (_english ? " · cached" : " · кэш")
+                : (Window.Source == QuotaSource.Manual
+                    ? (_english ? " · manual" : " · вручную")
+                    : "");
+
+            return _english
+                ? $"{TrayLabel} · reset {reset}{cachedSuffix}"
+                : $"{TrayLabel} · сброс {reset}{cachedSuffix}";
+        }
+    }
+    private string TrayLabel => Window.Kind.ToLowerInvariant() switch
+    {
+        "gemini_5h" or "gemini_5_hour" or "gemini (5 ч)" or "gemini (5h)" or "gemini 5h" or "gemini: 5h" => _english ? "Gemini 5h" : "Gemini 5ч",
+        "gemini_weekly" or "gemini_7d" or "gemini (неделя)" or "gemini (weekly)" or "gemini 7d" or "gemini week" or "gemini: weekly" => _english ? "Gemini 7d" : "Gemini 7д",
+        "claude_gpt_5h" or "claude_5h" or "five_hour" or "5h" or "claude/gpt (5 ч)" or "claude/gpt (5h)" or "claude 5h" or "claude/gpt 5h" or "claude/gpt: 5h" => _english ? "Claude 5h" : "Claude 5ч",
+        "claude_gpt_weekly" or "claude_weekly" or "seven_day" or "7d" or "claude/gpt (неделя)" or "claude/gpt (weekly)" or "claude 7d" or "claude/gpt 7d" or "claude/gpt week" or "claude/gpt: weekly" => _english ? "Claude 7d" : "Claude 7д",
+        _ when Window.Kind.StartsWith("gemini", StringComparison.OrdinalIgnoreCase) =>
+            Window.WindowSeconds is <= 86400 and > 0 ? (_english ? "Gemini 5h" : "Gemini 5ч") : (_english ? "Gemini 7d" : "Gemini 7д"),
+        _ when Window.Kind.StartsWith("claude", StringComparison.OrdinalIgnoreCase) =>
+            Window.WindowSeconds is <= 86400 and > 0 ? (_english ? "Claude 5h" : "Claude 5ч") : (_english ? "Claude 7d" : "Claude 7д"),
+        _ when Window.WindowSeconds is > 0 => Window.WindowSeconds.Value <= 86400
+            ? (_english ? $"{Math.Max(1, Math.Round(Window.WindowSeconds.Value / 3600)):0}h" : $"{Math.Max(1, Math.Round(Window.WindowSeconds.Value / 3600)):0}ч")
+            : (_english ? $"{Math.Max(1, Math.Round(Window.WindowSeconds.Value / 86400)):0}d" : $"{Math.Max(1, Math.Round(Window.WindowSeconds.Value / 86400)):0}д"),
+        _ => Label
+    };
+
+    private string FormatAbsoluteReset(DateTimeOffset? reset)
+    {
+        if (reset is null) return "—";
+        var local = reset.Value.ToLocalTime().RoundToNearestMinute();
+        return _english
+            ? local.ToString("dd MMM, HH:mm", CultureInfo.InvariantCulture)
+            : local.ToString("dd MMM, HH:mm", new CultureInfo("ru-RU"));
+    }
+    private string FormatTrayReset(DateTimeOffset? reset)
+    {
+        if (reset is null) return "—";
+        var normalized = reset.Value.RoundToNearestMinute();
+        var remaining = normalized - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero) return T("сейчас", "now");
+        if (remaining.TotalDays >= 1)
+            return _english
+                ? $"{(int)remaining.TotalDays}d {remaining.Hours}h"
+                : $"{(int)remaining.TotalDays}д {remaining.Hours}ч";
+        if (remaining.TotalHours >= 1)
+            return _english
+                ? $"{(int)remaining.TotalHours}h {remaining.Minutes}m"
+                : $"{(int)remaining.TotalHours}ч {remaining.Minutes}м";
+        return _english ? $"{Math.Max(1, remaining.Minutes)}m" : $"{Math.Max(1, remaining.Minutes)}м";
+    }
+    private string T(string ru, string en) => _english ? en : ru;
+    private static string FormatPercent(double value) => value is > 0 and < 1 ? "<1%" : $"{value:0}%";
+}
+
+public sealed partial class DetectedLiveSessionViewModel(DetectedLiveSession session, bool english = false, bool showFullEmail = false) : ObservableObject
+{
+    public DetectedLiveSession Session { get; } = session;
+    [ObservableProperty] private bool showFullEmail = showFullEmail;
+    partial void OnShowFullEmailChanged(bool value)
+    {
+        OnPropertyChanged(nameof(Email));
+        OnPropertyChanged(nameof(MismatchDescription));
+    }
+
+    public bool HasMismatch => Session.IsMismatch;
+    public string Email => HasEmail ? (ShowFullEmail ? Session.Email : IdentityMasker.MaskEmail(Session.Email)) : "";
+    public bool HasEmail => !string.IsNullOrWhiteSpace(Session.Email);
+    public string DisplayName => Session.DisplayName;
+    public string PlanType => Session.PlanType;
+    public AccountPlanPresentation PlanPresentation => AccountPlanMapper.GetPresentation(PlanType, Provider);
+    public string PlanDisplayName => PlanPresentation.GetDisplayName(english);
+    public string PlanBadgeText => PlanPresentation.BadgeText;
+    public string PlanColor => PlanPresentation.BadgeColorHex;
+    public string PlanBgColor => PlanPresentation.BadgeBgHex;
+    public string PlanBorderColor => PlanPresentation.BadgeBorderHex;
+    public bool HasPlan => !string.IsNullOrWhiteSpace(PlanType);
+    public AccountProvider Provider => Session.Provider;
+    public string ProviderName => Session.Provider.ToString();
+    public IReadOnlyList<QuotaRowViewModel> Quotas { get; } = OrderQuotas(session.Usage?.Windows, english, session.Usage?.FetchedAt);
+    public bool HasQuotas => Quotas.Count > 0;
+    public string MismatchTitle => L10n.Get("LiveMismatchTitle");
+    public string MismatchDescription => string.IsNullOrWhiteSpace(Session.Email)
+        ? L10n.Get("LiveMismatchHelp")
+        : (L10n.IsEnglish
+            ? $"Agent Switcher has another active profile, but {Provider} is logged into {Email} on this PC."
+            : $"В Agent Switcher выбран другой профиль, но в {Provider} авторизован «{Email}».");
+
+    public string ImportButtonText => L10n.Get("ImportLiveSession");
+    public string DismissButtonText => L10n.Get("Dismiss");
+
+    private static IReadOnlyList<QuotaRowViewModel> OrderQuotas(IReadOnlyList<QuotaWindow>? windows, bool english, DateTimeOffset? fetchedAt = null)
+    {
+        if (windows is null || windows.Count == 0) return [];
+        return windows
+            .OrderBy(GetFamilyOrder)
+            .ThenBy(x => x.WindowSeconds ?? double.MaxValue)
+            .Select(w => new QuotaRowViewModel(
+                w,
+                english,
+                fetchedAt,
+                compactRemainingText: windows.Count > 3))
+            .ToArray();
+    }
+
+    private static int GetFamilyOrder(QuotaWindow window)
+    {
+        var kind = window.Kind.ToLowerInvariant();
+        if (kind.StartsWith("gemini")) return 0;
+        if (kind.StartsWith("claude")) return 1;
+        if (kind.StartsWith("gpt") || kind.StartsWith("openai")) return 2;
+        return 3;
+    }
+}

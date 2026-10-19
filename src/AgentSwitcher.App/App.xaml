@@ -1,0 +1,15 @@
+<Application x:Class="AgentSwitcher.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:AgentSwitcher.App">
+    <Application.Resources>
+        <ResourceDictionary>
+            <local:InverseBooleanConverter x:Key="InverseBoolean"/>
+            <local:IntToVisibilityConverter x:Key="IntToVisibility"/>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/AgentSwitcher;component/Themes/Dark.xaml" />
+                <ResourceDictionary Source="/AgentSwitcher;component/Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

@@ -1,0 +1,376 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using AgentSwitcher.Core;
+
+namespace AgentSwitcher.App;
+
+public sealed partial class NotificationEventOptionViewModel(NotificationEventType type, string displayName, string category, bool isEnabled) : ObservableObject
+{
+    public NotificationEventType Type { get; } = type;
+    public string DisplayName { get; } = displayName;
+    public string Category { get; } = category;
+    [ObservableProperty] private bool isEnabled = isEnabled;
+}
+
+public sealed class NotificationEventGroupViewModel(string categoryName, IEnumerable<NotificationEventOptionViewModel> items)
+{
+    public string CategoryName { get; } = categoryName;
+    public ObservableCollection<NotificationEventOptionViewModel> Items { get; } = new(items);
+}
+
+public sealed record StatusIntervalOptionViewModel(int Hours, string Title) { public override string ToString() => Title; }
+
+public sealed partial class NotificationsSettingsViewModel : ObservableObject
+{
+    private readonly INotificationSettingsRepository _notificationSettings;
+    private readonly INotificationSecretStore _notificationSecrets;
+    private readonly INotificationDispatcher _notificationDispatcher;
+    private readonly Action<string>? _setStatusMessage;
+    private readonly Action<bool>? _setBusy;
+
+    public ObservableCollection<NotificationEventOptionViewModel> TelegramEvents { get; } = [];
+    public ObservableCollection<NotificationEventOptionViewModel> DiscordEvents { get; } = [];
+    public ObservableCollection<NotificationEventGroupViewModel> TelegramEventGroups { get; } = [];
+    public ObservableCollection<NotificationEventGroupViewModel> DiscordEventGroups { get; } = [];
+    public ObservableCollection<StatusIntervalOptionViewModel> StatusIntervalOptions { get; } = [];
+    public IReadOnlyList<DiscordDeliveryMode> DiscordModes { get; } = [DiscordDeliveryMode.Webhook, DiscordDeliveryMode.BotToken];
+
+    [ObservableProperty] private bool telegramEnabled;
+    [ObservableProperty] private string telegramChatId = "";
+    [ObservableProperty] private bool telegramHasSecret;
+    [ObservableProperty] private bool telegramVerified;
+    [ObservableProperty] private string telegramNotificationStatus = "";
+    [ObservableProperty] private string telegramHealthText = "";
+    [ObservableProperty] private string telegramHealthColor = "#94A3B8";
+
+    [ObservableProperty] private bool discordEnabled;
+    [ObservableProperty] private string discordChannelId = "";
+    [ObservableProperty] private DiscordDeliveryMode discordMode = DiscordDeliveryMode.Webhook;
+    [ObservableProperty] private bool discordHasSecret;
+    [ObservableProperty] private bool discordVerified;
+    [ObservableProperty] private string discordNotificationStatus = "";
+    [ObservableProperty] private string discordHealthText = "";
+    [ObservableProperty] private string discordHealthColor = "#94A3B8";
+
+    [ObservableProperty] private int telegramStatusIntervalHours;
+    [ObservableProperty] private int discordStatusIntervalHours;
+    [ObservableProperty] private StatusIntervalOptionViewModel? selectedTelegramStatusInterval;
+    [ObservableProperty] private StatusIntervalOptionViewModel? selectedDiscordStatusInterval;
+
+    public NotificationsSettingsViewModel(
+        INotificationSettingsRepository notificationSettings,
+        INotificationSecretStore notificationSecrets,
+        INotificationDispatcher notificationDispatcher,
+        Action<string>? setStatusMessage = null,
+        Action<bool>? setBusy = null)
+    {
+        _notificationSettings = notificationSettings;
+        _notificationSecrets = notificationSecrets;
+        _notificationDispatcher = notificationDispatcher;
+        _setStatusMessage = setStatusMessage;
+        _setBusy = setBusy;
+    }
+
+    public string NotificationsText => T("Уведомления", "Notifications");
+    public string NotificationsHelp => T("Сообщения отправляются каждые 5 минут, пока Agent Switcher запущен, включая работу в трее.", "Messages are checked every 5 minutes while Agent Switcher is running, including in the tray.");
+    public string TelegramTokenState => TelegramHasSecret ? T("Токен сохранён и зашифрован", "Token is saved and encrypted") : T("Токен не сохранён", "Token is not saved");
+    public string DiscordSecretState => DiscordHasSecret ? T("Секрет сохранён и зашифрован", "Secret is saved and encrypted") : T("Секрет не сохранён", "Secret is not saved");
+    public string TestNotificationText => T("Проверить и отправить тест", "Test and send message");
+    public string DeleteSecretText => T("Удалить секрет", "Delete secret");
+    public string EventTypesText => T("Какие сообщения отправлять", "Messages to send");
+    public string EnableNotificationsText => T("Включить отправку сообщений", "Enable message delivery");
+    public string StatusIntervalText => T("Периодический статус", "Status report interval");
+    public string TelegramChatIdText => T("Chat ID пользователя, группы или канала", "User, group, or channel Chat ID");
+    public string SecretInputText => T("Новый токен / Webhook URL", "New token / Webhook URL");
+    public string DiscordModeText => T("Способ отправки", "Delivery mode");
+    public string DiscordChannelIdText => T("Channel ID (только для Bot token)", "Channel ID (Bot token only)");
+
+    public async Task LoadAsync()
+    {
+        var telegram = await _notificationSettings.GetAsync(NotificationChannelKind.Telegram);
+        var discord = await _notificationSettings.GetAsync(NotificationChannelKind.Discord);
+        TelegramEnabled = telegram.Enabled;
+        TelegramChatId = telegram.Destination;
+        TelegramHasSecret = await _notificationSecrets.ExistsAsync(NotificationChannelKind.Telegram);
+        TelegramVerified = telegram.IsVerified && TelegramHasSecret;
+        TelegramNotificationStatus = StatusText(telegram);
+        UpdateChannelHealth(NotificationChannelKind.Telegram, telegram, TelegramHasSecret);
+
+        DiscordEnabled = discord.Enabled;
+        DiscordChannelId = discord.DiscordMode == DiscordDeliveryMode.Webhook ? "" : discord.Destination;
+        DiscordMode = discord.DiscordMode;
+        DiscordHasSecret = await _notificationSecrets.ExistsAsync(NotificationChannelKind.Discord);
+        DiscordVerified = discord.IsVerified && DiscordHasSecret;
+        DiscordNotificationStatus = StatusText(discord);
+        UpdateChannelHealth(NotificationChannelKind.Discord, discord, DiscordHasSecret);
+
+        TelegramStatusIntervalHours = telegram.StatusIntervalHours;
+        DiscordStatusIntervalHours = discord.StatusIntervalHours;
+        RebuildStatusIntervalOptions();
+        SelectedTelegramStatusInterval = StatusIntervalOptions.FirstOrDefault(x => x.Hours == telegram.StatusIntervalHours) ?? StatusIntervalOptions[0];
+        SelectedDiscordStatusInterval = StatusIntervalOptions.FirstOrDefault(x => x.Hours == discord.StatusIntervalHours) ?? StatusIntervalOptions[0];
+        RebuildNotificationOptions(TelegramEvents, TelegramEventGroups, telegram.EnabledEvents);
+        RebuildNotificationOptions(DiscordEvents, DiscordEventGroups, discord.EnabledEvents);
+        OnPropertyChanged(nameof(TelegramTokenState));
+        OnPropertyChanged(nameof(DiscordSecretState));
+    }
+
+    public void UpdateChannelHealth(NotificationChannelKind channel, NotificationChannelSettings settings, bool hasSecret)
+    {
+        if (channel == NotificationChannelKind.Telegram)
+        {
+            if (!hasSecret || string.IsNullOrWhiteSpace(settings.Destination))
+            {
+                TelegramHealthText = T("Не настроено", "Not configured");
+                TelegramHealthColor = "#94A3B8";
+            }
+            else if (!settings.IsVerified)
+            {
+                TelegramHealthText = T("Ошибка проверки", "Verification failed");
+                TelegramHealthColor = "#F87171";
+            }
+            else if (!string.IsNullOrWhiteSpace(settings.LastError))
+            {
+                TelegramHealthText = T("Ошибка последней отправки", "Last delivery failed");
+                TelegramHealthColor = "#F87171";
+            }
+            else
+            {
+                TelegramHealthText = T("Готово к отправке", "Ready");
+                TelegramHealthColor = "#34D399";
+            }
+        }
+        else
+        {
+            if (!hasSecret || (settings.DiscordMode == DiscordDeliveryMode.BotToken && string.IsNullOrWhiteSpace(settings.Destination)))
+            {
+                DiscordHealthText = T("Не настроено", "Not configured");
+                DiscordHealthColor = "#94A3B8";
+            }
+            else if (!settings.IsVerified)
+            {
+                DiscordHealthText = T("Ошибка проверки", "Verification failed");
+                DiscordHealthColor = "#F87171";
+            }
+            else if (!string.IsNullOrWhiteSpace(settings.LastError))
+            {
+                DiscordHealthText = T("Ошибка последней отправки", "Last delivery failed");
+                DiscordHealthColor = "#F87171";
+            }
+            else
+            {
+                DiscordHealthText = T("Готово к отправке", "Ready");
+                DiscordHealthColor = "#34D399";
+            }
+        }
+    }
+
+    public async Task SaveAsync(NotificationChannelKind channel)
+    {
+        var settings = CurrentNotificationSettings(channel);
+        if (settings.Enabled && (!settings.HasSecret || !settings.IsVerified || string.IsNullOrWhiteSpace(settings.Destination)))
+        {
+            settings = settings with { Enabled = false };
+            if (channel == NotificationChannelKind.Telegram)
+            {
+                TelegramEnabled = false;
+                TelegramNotificationStatus = T("Сначала укажите Chat ID и проверьте токен.", "Enter a Chat ID and test the token first.");
+            }
+            else
+            {
+                DiscordEnabled = false;
+                DiscordNotificationStatus = T("Сначала укажите получателя и проверьте секрет.", "Enter a destination and test the secret first.");
+            }
+        }
+        await _notificationSettings.SaveAsync(settings);
+        UpdateChannelHealth(channel, settings, channel == NotificationChannelKind.Telegram ? TelegramHasSecret : DiscordHasSecret);
+    }
+
+    public async Task TestNotificationAsync(NotificationChannelKind channel, string? newSecret)
+    {
+        _setBusy?.Invoke(true);
+        _setStatusMessage?.Invoke(T("Отправляем тестовое уведомление...", "Sending test notification..."));
+        try
+        {
+            var settings = CurrentNotificationSettings(channel) with { Enabled = false };
+            var result = await _notificationDispatcher.TestAsync(channel, settings, newSecret);
+            if (result.Success)
+            {
+                if (channel == NotificationChannelKind.Telegram)
+                {
+                    TelegramHasSecret = true;
+                    TelegramVerified = true;
+                    TelegramNotificationStatus = T("Тестовое сообщение отправлено.", "Test sent.");
+                }
+                else
+                {
+                    DiscordHasSecret = true;
+                    DiscordVerified = true;
+                    DiscordNotificationStatus = T("Тестовое сообщение отправлено.", "Test sent.");
+                }
+                _setStatusMessage?.Invoke(T("Тестовое уведомление успешно доставлено", "Test notification delivered successfully"));
+            }
+            else
+            {
+                if (channel == NotificationChannelKind.Telegram)
+                    TelegramNotificationStatus = T("Ошибка отправки: ", "Test failed: ") + result.Message;
+                else
+                    DiscordNotificationStatus = T("Ошибка отправки: ", "Test failed: ") + result.Message;
+                _setStatusMessage?.Invoke(T("Ошибка отправки: ", "Delivery failed: ") + result.Message);
+            }
+            OnPropertyChanged(nameof(TelegramTokenState));
+            OnPropertyChanged(nameof(DiscordSecretState));
+            await SaveAsync(channel);
+        }
+        catch (Exception ex)
+        {
+            _setStatusMessage?.Invoke(T("Ошибка: ", "Error: ") + ex.Message);
+        }
+        finally
+        {
+            _setBusy?.Invoke(false);
+        }
+    }
+
+    public async Task DeleteSecretAsync(NotificationChannelKind channel)
+    {
+        await _notificationSecrets.DeleteAsync(channel);
+        if (channel == NotificationChannelKind.Telegram)
+        {
+            TelegramHasSecret = false;
+            TelegramVerified = false;
+            TelegramEnabled = false;
+            TelegramNotificationStatus = T("Токен удалён.", "Token deleted.");
+        }
+        else
+        {
+            DiscordHasSecret = false;
+            DiscordVerified = false;
+            DiscordEnabled = false;
+            DiscordNotificationStatus = T("Секрет удалён.", "Secret deleted.");
+        }
+        OnPropertyChanged(nameof(TelegramTokenState));
+        OnPropertyChanged(nameof(DiscordSecretState));
+        await SaveAsync(channel);
+    }
+
+    public async Task InvalidateConfigurationAsync(NotificationChannelKind channel)
+    {
+        if (channel == NotificationChannelKind.Telegram)
+        {
+            TelegramVerified = false;
+            TelegramEnabled = false;
+            TelegramNotificationStatus = T("Получатель изменён — отправьте тестовое сообщение.", "Destination changed — send a test message.");
+        }
+        else
+        {
+            DiscordVerified = false;
+            DiscordEnabled = false;
+            DiscordNotificationStatus = T("Настройки изменены — отправьте тестовое сообщение.", "Configuration changed — send a test message.");
+        }
+        await SaveAsync(channel);
+    }
+
+    public NotificationChannelSettings CurrentNotificationSettings(NotificationChannelKind channel)
+    {
+        var options = channel == NotificationChannelKind.Telegram ? TelegramEvents : DiscordEvents;
+        var enabledEvents = options.Where(x => x.IsEnabled).Aggregate(NotificationEventType.None, (value, item) => value | item.Type);
+        var interval = channel == NotificationChannelKind.Telegram
+            ? (SelectedTelegramStatusInterval?.Hours ?? TelegramStatusIntervalHours)
+            : (SelectedDiscordStatusInterval?.Hours ?? DiscordStatusIntervalHours);
+
+        return channel == NotificationChannelKind.Telegram
+            ? new(channel, TelegramEnabled, TelegramChatId, enabledEvents, IsVerified: TelegramVerified, HasSecret: TelegramHasSecret, StatusIntervalHours: interval)
+            : new(channel, DiscordEnabled, DiscordMode == DiscordDeliveryMode.Webhook ? "webhook" : DiscordChannelId, enabledEvents, DiscordMode, IsVerified: DiscordVerified, HasSecret: DiscordHasSecret, StatusIntervalHours: interval);
+    }
+
+    public void RebuildNotificationOptions(ObservableCollection<NotificationEventOptionViewModel> target, ObservableCollection<NotificationEventGroupViewModel> groupTarget, NotificationEventType enabled)
+    {
+        target.Clear();
+        groupTarget.Clear();
+
+        var usageItems = new List<NotificationEventOptionViewModel>
+        {
+            new(NotificationEventType.QuotaLow, T("Осталось 30% токенов", "Low quota (30% remaining)"), T("Использование и лимиты", "Usage"), enabled.HasFlag(NotificationEventType.QuotaLow)),
+            new(NotificationEventType.QuotaExhausted, T("Токены закончились", "Quota exhausted (0%)"), T("Использование и лимиты", "Usage"), enabled.HasFlag(NotificationEventType.QuotaExhausted)),
+            new(NotificationEventType.QuotaRecovered, T("Токены восстановились", "Quota restored"), T("Использование и лимиты", "Usage"), enabled.HasFlag(NotificationEventType.QuotaRecovered)),
+            new(NotificationEventType.ApiBudgetExhausted, T("API-бюджет исчерпан", "API budget exhausted"), T("Использование и лимиты", "Usage"), enabled.HasFlag(NotificationEventType.ApiBudgetExhausted)),
+            new(NotificationEventType.ApiBudgetRecovered, T("API-бюджет восстановлен", "API budget restored"), T("Использование и лимиты", "Usage"), enabled.HasFlag(NotificationEventType.ApiBudgetRecovered))
+        };
+
+        var authItems = new List<NotificationEventOptionViewModel>
+        {
+            new(NotificationEventType.ReauthenticationRequired, T("Требуется повторный вход", "Sign-in required"), T("Авторизация", "Authentication"), enabled.HasFlag(NotificationEventType.ReauthenticationRequired)),
+            new(NotificationEventType.AuthenticationRecovered, T("Авторизация восстановлена", "Sign-in restored"), T("Авторизация", "Authentication"), enabled.HasFlag(NotificationEventType.AuthenticationRecovered))
+        };
+
+        var accountItems = new List<NotificationEventOptionViewModel>
+        {
+            new(NotificationEventType.AccountSwitched, T("Ручное переключение аккаунта", "Manual account switch"), T("Аккаунты и переключения", "Accounts"), enabled.HasFlag(NotificationEventType.AccountSwitched)),
+            new(NotificationEventType.AutoFailover, T("Автоматическое переключение (Auto-Failover)", "Auto-Failover executed"), T("Аккаунты и переключения", "Accounts"), enabled.HasFlag(NotificationEventType.AutoFailover))
+        };
+
+        var systemItems = new List<NotificationEventOptionViewModel>
+        {
+            new(NotificationEventType.RefreshFailures, T("Ошибки обновления лимитов", "Usage refresh failures"), T("Система", "System"), enabled.HasFlag(NotificationEventType.RefreshFailures))
+        };
+
+        foreach (var item in usageItems.Concat(authItems).Concat(accountItems).Concat(systemItems))
+            target.Add(item);
+
+        groupTarget.Add(new(T("Использование и лимиты", "Usage"), usageItems));
+        groupTarget.Add(new(T("Авторизация", "Authentication"), authItems));
+        groupTarget.Add(new(T("Аккаунты и переключения", "Accounts"), accountItems));
+        groupTarget.Add(new(T("Система", "System"), systemItems));
+    }
+
+    public void RebuildStatusIntervalOptions()
+    {
+        var currentTg = SelectedTelegramStatusInterval?.Hours ?? TelegramStatusIntervalHours;
+        var currentDc = SelectedDiscordStatusInterval?.Hours ?? DiscordStatusIntervalHours;
+
+        StatusIntervalOptions.Clear();
+        StatusIntervalOptions.Add(new(0, T("Отключено", "Disabled")));
+        StatusIntervalOptions.Add(new(1, T("Раз в 1 час", "Every 1 hour")));
+        StatusIntervalOptions.Add(new(2, T("Раз в 2 часа", "Every 2 hours")));
+        StatusIntervalOptions.Add(new(4, T("Раз в 4 часа", "Every 4 hours")));
+        StatusIntervalOptions.Add(new(6, T("Раз в 6 часов", "Every 6 hours")));
+        StatusIntervalOptions.Add(new(12, T("Раз в 12 часов", "Every 12 hours")));
+        StatusIntervalOptions.Add(new(24, T("Раз в 24 часа", "Every 24 hours")));
+
+        SelectedTelegramStatusInterval = StatusIntervalOptions.FirstOrDefault(x => x.Hours == currentTg) ?? StatusIntervalOptions[0];
+        SelectedDiscordStatusInterval = StatusIntervalOptions.FirstOrDefault(x => x.Hours == currentDc) ?? StatusIntervalOptions[0];
+    }
+
+    public void NotifyLanguageChanged()
+    {
+        OnPropertyChanged(nameof(NotificationsText));
+        OnPropertyChanged(nameof(NotificationsHelp));
+        OnPropertyChanged(nameof(TelegramTokenState));
+        OnPropertyChanged(nameof(DiscordSecretState));
+        OnPropertyChanged(nameof(TestNotificationText));
+        OnPropertyChanged(nameof(DeleteSecretText));
+        OnPropertyChanged(nameof(EventTypesText));
+        OnPropertyChanged(nameof(EnableNotificationsText));
+        OnPropertyChanged(nameof(StatusIntervalText));
+        OnPropertyChanged(nameof(TelegramChatIdText));
+        OnPropertyChanged(nameof(SecretInputText));
+        OnPropertyChanged(nameof(DiscordModeText));
+        OnPropertyChanged(nameof(DiscordChannelIdText));
+
+        var telegramEnabledEvents = TelegramEvents.Where(x => x.IsEnabled).Aggregate(NotificationEventType.None, (value, item) => value | item.Type);
+        var discordEnabledEvents = DiscordEvents.Where(x => x.IsEnabled).Aggregate(NotificationEventType.None, (value, item) => value | item.Type);
+        RebuildNotificationOptions(TelegramEvents, TelegramEventGroups, telegramEnabledEvents);
+        RebuildNotificationOptions(DiscordEvents, DiscordEventGroups, discordEnabledEvents);
+        RebuildStatusIntervalOptions();
+    }
+
+    private string StatusText(NotificationChannelSettings settings)
+    {
+        if (!string.IsNullOrWhiteSpace(settings.LastError)) return T("Последняя ошибка: ", "Last error: ") + settings.LastError;
+        return settings.LastSuccessfulDeliveryAt is null ? T("Сообщения ещё не отправлялись", "No messages have been sent") :
+            T("Последняя успешная отправка: ", "Last successful delivery: ") + settings.LastSuccessfulDeliveryAt.Value.ToLocalTime().ToString("dd MMM, HH:mm");
+    }
+
+    private static string T(string ru, string en) => L10n.IsEnglish ? en : ru;
+}
