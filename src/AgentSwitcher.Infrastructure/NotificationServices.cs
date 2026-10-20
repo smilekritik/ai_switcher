@@ -23,8 +23,15 @@ public sealed class NotificationEventDetector : INotificationEventDetector
         if (!_initialized.TryAdd(refresh.Profile.Id, true)) events = DetectTransitions(refresh);
         else
         {
+            // First refresh after start: the previous reading may be hours or days old, so quota
+            // transitions and regular resets are stale news and stay silent. A free reset is
+            // still reported — it is judged against the reset time announced back then, which
+            // stays valid however long the app was closed.
             _failures[refresh.Profile.Id] = refresh.Current?.Success == false ? 1 : 0;
-            events = [];
+            events = refresh.Current?.Success == true && refresh.Previous?.Success == true &&
+                     refresh.CurrentStatus is not (AccountStatus.ReauthRequired or AccountStatus.MissingCredentials)
+                ? DetectResets(refresh, refresh.Current.FetchedAt, unscheduledOnly: true)
+                : [];
         }
         return creditEvent is null ? events : [.. events, creditEvent];
     }
@@ -99,14 +106,10 @@ public sealed class NotificationEventDetector : INotificationEventDetector
             events.Add(Create(refresh.Profile, NotificationEventType.RefreshFailures, now, detail: "refresh-restored"));
 
         if (refresh.Previous?.Success != true) return events;
-        // A provider-wide reset refills several windows at once; report it once per refresh.
-        var resetWindows = new List<(QuotaResetKind Kind, QuotaWindow Previous, QuotaWindow Current)>();
         foreach (var current in refresh.Current.Windows.Where(x => x.Source == QuotaSource.Automatic && x.PercentLeft is not null))
         {
             var previous = refresh.Previous.Windows.FirstOrDefault(x => WindowKey(x) == WindowKey(current) && x.PercentLeft is not null);
             if (previous?.PercentLeft is not double before || current.PercentLeft is not double after) continue;
-            var resetKind = QuotaResetClassifier.Classify(previous, current, now);
-            if (resetKind != QuotaResetKind.None) resetWindows.Add((resetKind, previous, current));
             if (before > 30 && after is > 0 and <= 30)
                 events.Add(Create(refresh.Profile, NotificationEventType.QuotaLow, now, current, before, after));
             if (before > 0 && after <= 0)
@@ -114,17 +117,43 @@ public sealed class NotificationEventDetector : INotificationEventDetector
             if (before <= 0 && after > 0)
                 events.Add(Create(refresh.Profile, NotificationEventType.QuotaRecovered, now, current, before, after));
         }
-        foreach (var group in resetWindows.GroupBy(x => x.Kind))
+        events.AddRange(DetectResets(refresh, now, unscheduledOnly: false));
+        return events;
+    }
+
+    private static List<NotificationEvent> DetectResets(UsageRefreshResult refresh, DateTimeOffset now, bool unscheduledOnly)
+    {
+        var events = new List<NotificationEvent>();
+        if (refresh.Current is null || refresh.Previous is null) return events;
+        // A provider-wide reset refills several windows at once; report it once per refresh.
+        var resetWindows = new List<(QuotaResetKind Kind, QuotaWindow Previous, QuotaWindow Current)>();
+        foreach (var current in refresh.Current.Windows.Where(x => x.Source == QuotaSource.Automatic && x.PercentLeft is not null))
+        {
+            var previous = refresh.Previous.Windows.FirstOrDefault(x => WindowKey(x) == WindowKey(current) && x.PercentLeft is not null);
+            if (previous is null) continue;
+            var resetKind = QuotaResetClassifier.Classify(previous, current, now);
+            if (resetKind == QuotaResetKind.None || (unscheduledOnly && resetKind != QuotaResetKind.Unscheduled)) continue;
+            resetWindows.Add((resetKind, previous, current));
+        }
+        // One event per (scheduled/unscheduled, 5-hour/weekly) so each can be switched on separately.
+        foreach (var group in resetWindows.GroupBy(x => (x.Kind, Short: QuotaResetClassifier.IsShortWindow(x.Current))))
         {
             var first = group.First();
-            var type = group.Key == QuotaResetKind.Unscheduled ? NotificationEventType.UnscheduledReset : NotificationEventType.ScheduledReset;
+            var unscheduled = group.Key.Kind == QuotaResetKind.Unscheduled;
+            var type = (unscheduled, group.Key.Short) switch
+            {
+                (true, true) => NotificationEventType.UnscheduledReset,
+                (true, false) => NotificationEventType.UnscheduledResetWeekly,
+                (false, true) => NotificationEventType.ScheduledReset,
+                _ => NotificationEventType.ScheduledResetWeekly
+            };
             // For a free reset, say whether it came from redeeming a saved reset.
-            var creditUsed = group.Key == QuotaResetKind.Unscheduled &&
+            var creditUsed = unscheduled &&
                 refresh.PreviousResetCredits is int creditsBefore && refresh.Current.ResetCreditsAvailable is int creditsAfter && creditsAfter < creditsBefore;
             var detail = string.Join(",", group.Select(x => x.Current.Kind)) + (creditUsed ? ";credit-used" : "");
             var evt = Create(refresh.Profile, type, now, first.Current, first.Previous.PercentLeft, first.Current.PercentLeft, detail);
             // Keep the announced reset time that was skipped, so the message can say how early it came.
-            events.Add(type == NotificationEventType.UnscheduledReset ? evt with { ResetAt = first.Previous.ResetAt } : evt);
+            events.Add(unscheduled ? evt with { ResetAt = first.Previous.ResetAt } : evt);
         }
         return events;
     }

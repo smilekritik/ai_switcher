@@ -496,7 +496,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         GeneralSettings.TrackAntigravity,
         Notifications.DesktopNotifyScheduledReset,
         Notifications.DesktopNotifyUnscheduledReset,
-        Notifications.DesktopNotifyResetCredit);
+        Notifications.DesktopNotifyResetCredit,
+        Notifications.DesktopNotifyScheduledResetWeekly,
+        Notifications.DesktopNotifyUnscheduledResetWeekly);
 
     private string T(string ru, string en) => GeneralSettings.SelectedLanguage == "English" ? en : ru;
 

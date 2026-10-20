@@ -88,7 +88,7 @@ public partial class MainWindow : Window
             // Free resets matter most; show the most important one when several arrive at once.
             var top = shown.OrderBy(x => x.Type switch
             {
-                NotificationEventType.UnscheduledReset => 0,
+                NotificationEventType.UnscheduledReset or NotificationEventType.UnscheduledResetWeekly => 0,
                 NotificationEventType.ResetCreditAvailable => 1,
                 _ => 2
             }).First();

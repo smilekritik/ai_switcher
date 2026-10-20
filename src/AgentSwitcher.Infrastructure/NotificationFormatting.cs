@@ -105,14 +105,21 @@ public static class NotificationMessageFormatter
                 (icon, title, tone) = ("✅", T("API-бюджет восстановлен", "API budget restored"), NotificationTone.Success);
                 break;
             case NotificationEventType.ScheduledReset:
-                (icon, title, tone) = ("🔄", T("Плановый ресет лимитов", "Scheduled reset"), NotificationTone.Info);
+            case NotificationEventType.ScheduledResetWeekly:
+                (icon, title, tone) = ("🔄", value.Type == NotificationEventType.ScheduledReset
+                    ? T("Плановый ресет 5ч", "Scheduled 5h reset")
+                    : T("Плановый недельный ресет", "Scheduled weekly reset"), NotificationTone.Info);
                 AddResetWindows();
                 break;
             case NotificationEventType.UnscheduledReset:
+            case NotificationEventType.UnscheduledResetWeekly:
                 var creditUsed = value.Detail.Contains("credit-used", StringComparison.Ordinal);
+                var weekly = value.Type == NotificationEventType.UnscheduledResetWeekly;
                 (icon, title, tone) = ("🎁", creditUsed
                     ? T("Использован сохранённый ресет", "Saved reset redeemed")
-                    : T("Внеплановый (бесплатный) ресет", "Unscheduled (free) reset"), NotificationTone.Gift);
+                    : weekly
+                        ? T("Внеплановый недельный ресет (бесплатно)", "Unscheduled weekly reset (free)")
+                        : T("Внеплановый ресет 5ч (бесплатно)", "Unscheduled 5h reset (free)"), NotificationTone.Gift);
                 AddResetWindows();
                 if (value.ResetAt is { } announced)
                     fields.Add(new(T("Раньше срока на", "Ahead of schedule by"), FormatSpan(announced - value.OccurredAt, english)));
