@@ -51,6 +51,24 @@ public static class CodexSessionMatcher
                 "Another saved account uses the same Codex workspace and this session has no user id to tell them apart. Nothing was changed.");
     }
 
+    // Older versions stored fingerprints that a profile's own saved session no longer produces.
+    // Returns the fingerprint the profile should have according to its own vault copy, or null
+    // when nothing needs to (or safely can) change: the copy names another e-mail, or its
+    // fingerprint already belongs to a different profile.
+    public static string? RepairedFingerprint(AccountProfile profile, SessionDescriptor saved, IEnumerable<AccountProfile> profiles)
+    {
+        if (profile.Provider != AccountProvider.Codex) return null;
+        if (profile.Fingerprint == saved.Fingerprint ||
+            (!string.IsNullOrEmpty(saved.UserFingerprint) && profile.Fingerprint == saved.UserFingerprint))
+            return null;
+        var sameEmail = string.IsNullOrWhiteSpace(profile.Email) || string.IsNullOrWhiteSpace(saved.SuggestedEmail) ||
+            string.Equals(profile.Email.Trim(), saved.SuggestedEmail.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (!sameEmail) return null;
+        var all = profiles.ToList();
+        return new[] { saved.Fingerprint, saved.UserFingerprint }
+            .FirstOrDefault(fp => !string.IsNullOrEmpty(fp) && all.All(x => x.Fingerprint != fp));
+    }
+
     // Records who the session belongs to, so later checks no longer depend on the (editable) e-mail.
     public static AccountProfile Stamp(AccountProfile profile, SessionDescriptor session) =>
         string.IsNullOrEmpty(session.UserKey) || UserStamp(profile) == session.UserKey

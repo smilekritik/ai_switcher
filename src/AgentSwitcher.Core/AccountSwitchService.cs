@@ -50,16 +50,8 @@ public sealed class AccountSwitchService(
                     (!string.IsNullOrEmpty(saved.UserFingerprint) && profile.Fingerprint == saved.UserFingerprint);
                 if (!ownsFingerprint)
                 {
-                    // An older version stored a fingerprint that the profile's own saved session no
-                    // longer produces. Adopt the session's identity when it is plainly the same
-                    // account (same or unknown e-mail) and no other profile already holds it.
-                    var sameEmail = string.IsNullOrWhiteSpace(profile.Email) || string.IsNullOrWhiteSpace(saved.SuggestedEmail) ||
-                        string.Equals(profile.Email.Trim(), saved.SuggestedEmail.Trim(), StringComparison.OrdinalIgnoreCase);
-                    if (!sameEmail) continue;
-                    string? free = new[] { saved.Fingerprint, saved.UserFingerprint }
-                        .FirstOrDefault(fp => !string.IsNullOrEmpty(fp) && all.All(x => x.Fingerprint != fp));
-                    if (free is null) continue;
-                    updated = updated with { Fingerprint = free };
+                    if (CodexSessionMatcher.RepairedFingerprint(profile, saved, all) is not { } repaired) continue;
+                    updated = updated with { Fingerprint = repaired };
                 }
                 // Record who the saved session belongs to unless the profile already says otherwise.
                 updated = CodexSessionMatcher.Stamp(updated, saved);
