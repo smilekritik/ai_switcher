@@ -1,62 +1,25 @@
-# Contributing to Agent Switcher
+# Contributing
 
-Thank you for your interest in contributing to **Agent Switcher**!
+Bug reports and pull requests are welcome.
 
-This project is built using C# / .NET 8 on Windows (WPF + WinForms Tray interop + Windows DPAPI).
+## Setup
 
----
+Windows 10/11 and the .NET 8 SDK.
 
-## Development Workflow
+```powershell
+git clone https://github.com/smilekritik/ai_switcher.git
+cd ai_switcher
+dotnet test
+```
 
-### Prerequisites
-- Windows 10 (Build 19041+) or Windows 11 (x64)
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- Git
+## A few rules
 
-### Getting Started
+- Keep PRs focused on one thing.
+- Tests must not touch real `~/.codex`, `~/.claude` or `%LOCALAPPDATA%` files — use a temp `AppPaths`, like the existing tests do.
+- Never commit real tokens, cookies or e-mails, including in test fixtures.
+- Anything that writes provider session files must save the current session first and be able to roll back. If you change switching, add a test for the "don't lose the account" case.
+- UI text is in two languages: add it with `L10n.T("по-русски", "in English")` or to `L10n.cs`.
 
-`powershell
-# 1. Clone the repository
-git clone https://github.com/your-username/AgentSwitcher.git
-cd AgentSwitcher
+## Bug reports
 
-# 2. Restore solution dependencies
-dotnet restore AgentSwitcher.sln
-
-# 3. Run the automated test suite
-dotnet test tests/AgentSwitcher.Tests/AgentSwitcher.Tests.csproj -c Release
-`
-
----
-
-## Contribution Guidelines
-
-1. **Focused Changes**:
-   - Keep Pull Requests small, cohesive, and focused on a single issue or feature.
-   - Avoid massive indiscriminate formatting or stylistic changes.
-
-2. **Security & Session Safety First**:
-   - **Never** commit plaintext API keys, tokens, session cookies, or personal email addresses to the repository or test fixtures.
-   - All session credentials in tests must use synthetic mock tokens.
-   - Never weaken DPAPI protection, AES-256-GCM authenticated encryption, or live session reconciliation safety checks.
-
-3. **Hermetic & Fast Testing**:
-   - All new features and bug fixes must include unit or integration tests in `AgentSwitcher.Tests`.
-   - Tests must be hermetic and avoid touching real user configuration files (use isolated temporary directory fixtures via `AppPaths`).
-
-4. **Bilingual Strings**:
-   - Agent Switcher is localized in English and Russian.
-   - When adding new user-facing strings, add entries to `src/AgentSwitcher.App/L10n.cs` or use `L10n.T("Текст на русском", "English text")`.
-
----
-
-## Reporting Issues & Feature Requests
-
-- **Bug Reports**: Please include your Windows version, provider tool version (Codex, Claude, or Antigravity), steps to reproduce, and expected vs. actual behavior.
-- **Feature Proposals**: Open an Issue to discuss proposed architectural changes or new provider integrations before implementing them.
-
----
-
-## Code of Conduct
-
-Please treat fellow contributors with respect, courtesy, and constructive communication.
+Please include the Windows version, which tool is affected (Codex / Claude / Antigravity IDE) and its version, what you did and what happened. Crash logs are in `%LOCALAPPDATA%\AgentSwitcher\*.log` — check them for e-mails before attaching.

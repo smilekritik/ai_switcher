@@ -21,25 +21,19 @@ $publishRoot = if ([System.IO.Path]::IsPathRooted($OutputDir)) { $OutputDir } el
 $stageDir = Join-Path $publishRoot $releaseName
 $zipPath = Join-Path $publishRoot "$releaseName.zip"
 
-Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host " Agent Switcher Release Packaging Workflow ($Runtime)" -ForegroundColor Cyan
-Write-Host " Version: $Version | Config: $Configuration" -ForegroundColor Cyan
-Write-Host "==========================================================" -ForegroundColor Cyan
+Write-Host "Packaging Agent Switcher $Version ($Runtime, $Configuration)" -ForegroundColor Cyan
 
-# 1. Run full test suite if not skipped
 if (-not $SkipTests) {
-    Write-Host "`n[1/5] Running hermetic test suite..." -ForegroundColor Yellow
-    & dotnet test $testProjectPath -c $Configuration --no-restore --blame-hang --blame-hang-timeout 90s
+    Write-Host "`n[1/5] Tests" -ForegroundColor Yellow
+    & dotnet test $testProjectPath -c $Configuration --blame-hang --blame-hang-timeout 90s
     if ($LASTEXITCODE -ne 0) {
-        throw "Test suite execution failed with exit code $LASTEXITCODE. Packaging aborted."
+        throw "Tests failed (exit code $LASTEXITCODE)."
     }
-    Write-Host "  -> All tests passed." -ForegroundColor Green
 } else {
-    Write-Host "`n[1/5] Skipping test suite execution (-SkipTests specified)." -ForegroundColor DarkGray
+    Write-Host "`n[1/5] Tests skipped" -ForegroundColor DarkGray
 }
 
-# 2. Clean staging and output directories
-Write-Host "`n[2/5] Preparing clean staging directory..." -ForegroundColor Yellow
+Write-Host "`n[2/5] Cleaning $stageDir" -ForegroundColor Yellow
 if (Test-Path $stageDir) {
     Remove-Item -Recurse -Force $stageDir
 }
@@ -48,8 +42,7 @@ if (Test-Path $zipPath) {
 }
 New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
-# 3. Execute self-contained single-file publish
-Write-Host "`n[3/5] Publishing canonical self-contained single-file binary..." -ForegroundColor Yellow
+Write-Host "`n[3/5] Publishing single-file build" -ForegroundColor Yellow
 $publishArgs = @(
     'publish', $projectPath,
     '-c', $Configuration,
@@ -68,10 +61,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE."
 }
 
-# 4. Clean artifacts and package docs
-Write-Host "`n[4/5] Sanitizing output and bundling documentation..." -ForegroundColor Yellow
-
-# Copy License and Readme
+Write-Host "`n[4/5] Adding README and LICENSE" -ForegroundColor Yellow
 if (Test-Path $licensePath) {
     Copy-Item $licensePath -Destination $stageDir -Force
 }
@@ -79,10 +69,9 @@ if (Test-Path $readmePath) {
     Copy-Item $readmePath -Destination $stageDir -Force
 }
 
-# Remove any stray PDBs, XML docs, or test files
 Get-ChildItem -Path $stageDir -Include *.pdb, *.xml -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
 
-# Strict Security & Safety Check: Ensure no databases, user vaults, logs, or secrets exist
+# Make sure no local data (databases, vault, logs, sessions) ended up in the package.
 $forbiddenPatterns = @('*.db', '*.db-shm', '*.db-wal', '*.dpapi', '*.agpack', '*.log', 'vault', 'backups', 'auth.json', 'State.vscdb')
 $forbiddenItems = Get-ChildItem -Path $stageDir -Recurse | Where-Object {
     $name = $_.Name
@@ -94,7 +83,7 @@ $forbiddenItems = Get-ChildItem -Path $stageDir -Recurse | Where-Object {
 
 if ($forbiddenItems) {
     $itemNames = ($forbiddenItems | Select-Object -ExpandProperty FullName) -join ", "
-    throw "SECURITY ALERT: Staging directory contains forbidden user data or credentials: $itemNames. Packaging aborted."
+    throw "Package contains local user data, refusing to continue: $itemNames"
 }
 
 $exePath = Join-Path $stageDir 'AgentSwitcher.exe'
@@ -107,42 +96,14 @@ if ($exeItem.Length -le 0) {
     throw "Release binary '$exePath' is empty (0 bytes)."
 }
 
-# 5. Create ZIP Archive
 if (-not $NoZip) {
-    Write-Host "`n[5/5] Creating release ZIP archive..." -ForegroundColor Yellow
+    Write-Host "`n[5/5] Zipping" -ForegroundColor Yellow
     Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $zipPath -Force
     $zipItem = Get-Item $zipPath
 }
 
-# Output Summary
-Write-Host "`n==========================================================" -ForegroundColor Green
-Write-Host " Release Packaging Completed Successfully!" -ForegroundColor Green
-Write-Host "==========================================================" -ForegroundColor Green
-
-Write-Host "`nBinary Information:" -ForegroundColor White
-$versionInfo = $exeItem.VersionInfo
-Write-Host "  File Name:       $($exeItem.Name)"
-Write-Host "  File Size:       $([math]::Round($exeItem.Length / 1MB, 2)) MB ($($exeItem.Length) bytes)"
-Write-Host "  Product Name:    $($versionInfo.ProductName)"
-Write-Host "  Product Version: $($versionInfo.ProductVersion)"
-Write-Host "  File Version:    $($versionInfo.FileVersion)"
-Write-Host "  Company:         $($versionInfo.CompanyName)"
-Write-Host "  Copyright:       $($versionInfo.LegalCopyright)"
-
-$exeHash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash
-Write-Host "  SHA-256:         $exeHash"
-
+Write-Host "`nDone." -ForegroundColor Green
+Write-Host "  $exePath  $([math]::Round($exeItem.Length / 1MB, 1)) MB  SHA-256 $((Get-FileHash -Path $exePath -Algorithm SHA256).Hash)"
 if (-not $NoZip -and (Test-Path $zipPath)) {
-    $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash
-    Write-Host "`nRelease Archive:" -ForegroundColor White
-    Write-Host "  Archive Path:    $zipPath"
-    Write-Host "  Archive Size:    $([math]::Round($zipItem.Length / 1MB, 2)) MB ($($zipItem.Length) bytes)"
-    Write-Host "  Archive SHA-256: $zipHash"
+    Write-Host "  $zipPath  $([math]::Round($zipItem.Length / 1MB, 1)) MB  SHA-256 $((Get-FileHash -Path $zipPath -Algorithm SHA256).Hash)"
 }
-
-Write-Host "`nStaging Contents ($stageDir):" -ForegroundColor White
-Get-ChildItem -Path $stageDir | ForEach-Object {
-    Write-Host "  - $($_.Name) ($([math]::Round($_.Length / 1KB, 1)) KB)"
-}
-
-Write-Host ""

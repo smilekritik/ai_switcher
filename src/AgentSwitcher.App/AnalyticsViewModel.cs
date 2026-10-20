@@ -145,7 +145,7 @@ public sealed partial class AnalyticsViewModel : ObservableObject
     public string NoUsageHistorySubtitle => _t("Обновите лимиты аккаунтов, чтобы начать сбор аналитики.", "Refresh account usage to start building history.");
     public string LoadingAnalyticsText => _t("Загрузка аналитики…", "Loading analytics…");
 
-    // Aliases for seamless binding
+    // Aliases used by the XAML bindings
     public ObservableCollection<string> AnalyticsAccounts => Accounts;
     public ObservableCollection<AnalyticsWindowFilterItemViewModel> AnalyticsWindowFilters => WindowFilters;
     public string SelectedAnalyticsAccount { get => SelectedAccount; set => SelectedAccount = value; }

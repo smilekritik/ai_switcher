@@ -23,7 +23,7 @@
     <Company>Agent Switcher Contributors</Company>
     <Authors>Agent Switcher Contributors</Authors>
     <Copyright>Copyright (c) 2026 Agent Switcher Contributors</Copyright>
-    <Description>Windows desktop tray application for managing accounts, quota limits, and automatic failover across Codex, Claude, and Antigravity.</Description>
+    <Description>Windows desktop tray application for managing accounts, quota limits, and automatic failover across Codex, Claude and Antigravity IDE.</Description>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>

@@ -1,22 +1,14 @@
-# Agent Switcher — VS Code & Cursor Extension
+# Agent Switcher for VS Code / Cursor
 
-Status bar monitor and account switcher for **OpenAI Codex**, **Anthropic Claude**, and **Google Antigravity**.
+Shows the active Codex / Claude / Antigravity IDE account and its remaining quota in the status bar, and lets you switch accounts from the command palette (`AgentSwitcher: Switch Active Account`).
 
-## Features
-- **Status Bar Display**: Shows current active profile and quota percentage in the bottom right corner.
-- **Quick Switch**: Click on the status bar item or run `Ctrl+Shift+P` -> `AgentSwitcher: Switch Active Account` to switch active profiles.
-- **Automatic Sync**: Updates when the Agent Switcher desktop app or CLI switches an account.
+It reads `~/.agentswitcher/state.json`, which the Agent Switcher app keeps up to date, and switches accounts through `as.exe` (the Agent Switcher CLI), which needs to be on your PATH.
 
-## Installation into VS Code or Cursor
+## Install
 
-### Quick Install:
-Copy this extension folder to your VS Code / Cursor extensions directory:
-- **VS Code**: `%USERPROFILE%\.vscode\extensions\vscode-agentswitcher`
-- **Cursor**: `%USERPROFILE%\.cursor\extensions\vscode-agentswitcher`
+Copy this folder into your extensions directory and reload the window:
 
 ```powershell
-# In PowerShell:
-Copy-Item -Recurse -Force "c:\2026\ai\extensions\vscode-agentswitcher" "$HOME\.vscode\extensions\"
+Copy-Item -Recurse -Force .\extensions\vscode-agentswitcher "$HOME\.vscode\extensions\"   # VS Code
+Copy-Item -Recurse -Force .\extensions\vscode-agentswitcher "$HOME\.cursor\extensions\"   # Cursor
 ```
-
-Restart VS Code or run `Developer: Reload Window`.
