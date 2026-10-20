@@ -29,6 +29,7 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
     private readonly Action? _onCancelAutoFailover;
     private readonly Func<Task>? _onHistoryUpdated;
     private readonly IProfileIdentityService? _identityService;
+    private readonly ICodexResetCreditService? _resetCredits;
 
     public ObservableCollection<AccountRowViewModel> Accounts { get; } = [];
 
@@ -67,7 +68,7 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
     {
         AccountProvider.Codex => T("Аккаунты Codex", "Codex accounts"),
         AccountProvider.Claude => T("Аккаунты Claude", "Claude accounts"),
-        _ => T("Аккаунты Antigravity", "Antigravity accounts")
+        _ => T("Аккаунты Antigravity IDE", "Antigravity IDE accounts")
     };
 
     public string AddAccountText => HasUnsavedLiveSession
@@ -76,7 +77,7 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
 
     public string NoAccountsTitle => HasUnsavedLiveSession
         ? L10n.Get("UnsavedLiveSessionTitle")
-        : L10n.Format("NoAccountsProvider", SelectedProvider);
+        : L10n.Format("NoAccountsProvider", ProviderDisplay.Name(SelectedProvider));
 
     public string NoAccountsHelpText
     {
@@ -86,8 +87,8 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
                 return L10n.Get("UnsavedLiveSessionHelp");
 
             var providerArg = L10n.IsEnglish
-                ? (SelectedProvider == AccountProvider.Antigravity ? "an Antigravity" : $"a {SelectedProvider}")
-                : SelectedProvider.ToString();
+                ? (SelectedProvider == AccountProvider.Antigravity ? "an Antigravity IDE" : $"a {ProviderDisplay.Name(SelectedProvider)}")
+                : ProviderDisplay.Name(SelectedProvider);
             return L10n.Format("NoAccountsHelpProvider", providerArg);
         }
     }
@@ -99,13 +100,13 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
         {
             AccountProvider.Codex => T("Codex: сессия на ПК отличается", "Codex: PC session differs"),
             AccountProvider.Claude => T("Claude: сессия на ПК отличается", "Claude: PC session differs"),
-            _ => T("Antigravity: сессия на ПК отличается", "Antigravity: PC session differs")
+            _ => T("Antigravity IDE: сессия на ПК отличается", "Antigravity IDE: PC session differs")
         })
         : (SelectedProvider switch
         {
             AccountProvider.Codex => T("Codex готов к работе", "Codex ready"),
             AccountProvider.Claude => T("Claude готов к работе", "Claude ready"),
-            _ => T("Antigravity готов к работе", "Antigravity ready")
+            _ => T("Antigravity IDE готов к работе", "Antigravity IDE ready")
         });
 
     public IAccountSwitchService Switcher => _switcher;
@@ -133,8 +134,10 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
         Action<bool>? setBusy = null,
         Action? onCancelAutoFailover = null,
         Func<Task>? onHistoryUpdated = null,
-        IProfileIdentityService? identityService = null)
+        IProfileIdentityService? identityService = null,
+        ICodexResetCreditService? resetCredits = null)
     {
+        _resetCredits = resetCredits;
         _repository = repository;
         _vault = vault;
         _switcher = switcher;
@@ -205,24 +208,69 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
         });
     }
 
+    private long _reloadVersion;
+
+    private sealed record ProfilesSnapshot(
+        IReadOnlyList<AccountRowViewModel> Rows,
+        RecommendationResult Recommendation,
+        string FailoverText,
+        string FailoverColor,
+        string FailoverTooltip);
+
     public async Task ReloadProfilesAsync()
     {
-        try
-        {
-            await _liveSessionDetector.DetectAsync(SelectedProvider, fetchUsage: false);
-        }
-        catch { }
+        var version = Interlocked.Increment(ref _reloadVersion);
+        var provider = SelectedProvider;
+        var showFullEmail = _getShowFullEmail();
+        var english = L10n.IsEnglish;
 
+        // All of the gathering below is blocking work: Microsoft.Data.Sqlite's async API runs
+        // synchronously, live-session detection reads provider files, and forecasting walks the
+        // whole usage history. Doing it on the dispatcher froze the window on every reload, so it
+        // runs on the thread pool and only the collection update happens on the UI thread.
+        var (snapshot, detected, detectionFailed) = await Task.Run(async () =>
+        {
+            var settings = await _repository.GetSettingsAsync();
+            var isTracked = settings.IsTracked(provider);
+            DetectedLiveSession? live = null;
+            var failed = false;
+            if (isTracked)
+            {
+                // Detection also reconciles the saved active profile with the PC, so it has to
+                // run before the profiles are read.
+                try { live = await _liveSessionDetector.DetectAsync(provider, fetchUsage: false); }
+                catch { failed = true; }
+            }
+            var built = await BuildProfilesSnapshotAsync(provider, settings, showFullEmail, english);
+            return (built, live, failed);
+        });
+
+        if (version != Volatile.Read(ref _reloadVersion) || provider != SelectedProvider) return;
+
+        LastRecommendationResult = snapshot.Recommendation;
+        AutoFailoverStatusText = snapshot.FailoverText;
+        AutoFailoverStatusColor = snapshot.FailoverColor;
+        AutoFailoverStatusTooltip = snapshot.FailoverTooltip;
+
+        Accounts.Clear();
+        foreach (var row in snapshot.Rows) Accounts.Add(row);
+        _ = Task.Run(() => _stateSync.SyncStateAsync());
+        // An untracked provider was not probed: detected stays null, which clears any banner.
+        ApplyLiveDetection(Interlocked.Increment(ref _liveCheckVersion), provider, detected, detectionFailed);
+    }
+
+    private async Task<ProfilesSnapshot> BuildProfilesSnapshotAsync(AccountProvider provider, AppSettings settings, bool showFullEmail, bool english)
+    {
         var all = await _repository.GetProfilesAsync();
         var apiProfiles = await _apiConnections.GetAllAsync();
-        var apiActive = SelectedProvider switch
+        var apiActive = provider switch
         {
             AccountProvider.Antigravity => apiProfiles.Any(x => x.IsActiveAntigravity),
             AccountProvider.Claude => apiProfiles.Any(x => x.IsActiveClaude),
             _ => apiProfiles.Any(x => x.IsActiveCodex)
         };
 
-        var providerProfiles = all.Where(x => x.Provider == SelectedProvider).ToList();
+        var providerProfiles = all.Where(x => x.Provider == provider).ToList();
         var usages = new Dictionary<Guid, UsageSnapshot?>();
         var vaultIds = new HashSet<Guid>();
         foreach (var p in providerProfiles)
@@ -232,14 +280,11 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
                 vaultIds.Add(p.Id);
         }
 
-        var recResult = AccountRecommendationEngine.Evaluate(SelectedProvider, providerProfiles, usages, vaultIds);
+        var recResult = AccountRecommendationEngine.Evaluate(provider, providerProfiles, usages, vaultIds);
         var candidateMap = recResult.AllCandidates.ToDictionary(x => x.Profile.Id);
-        var showFullEmail = _getShowFullEmail();
         var recommendedId = recResult.RecommendedCandidate?.Profile.Id;
-        LastRecommendationResult = recResult;
 
-        var settings = await _repository.GetSettingsAsync();
-        var providerEnabled = SelectedProvider switch
+        var providerEnabled = provider switch
         {
             AccountProvider.Codex => settings.AutoFailoverCodex,
             AccountProvider.Claude => settings.AutoFailoverClaude,
@@ -247,33 +292,42 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
             _ => true
         };
 
-        if (!settings.AutoFailoverEnabled || !providerEnabled)
+        string failoverText, failoverColor, failoverTooltip;
+        if (!settings.IsTracked(provider))
         {
-            AutoFailoverStatusText = L10n.IsEnglish ? "Auto-Failover off" : "Авто-переключение: выкл";
-            AutoFailoverStatusColor = "#9AA4AA";
-            AutoFailoverStatusTooltip = L10n.IsEnglish
+            failoverText = english ? "Tracking off" : "Отслеживание выключено";
+            failoverColor = "#9AA4AA";
+            failoverTooltip = english
+                ? "Tracking for this provider is disabled in Settings → General."
+                : "Отслеживание этого провайдера отключено в Настройки → Общие.";
+        }
+        else if (!settings.AutoFailoverEnabled || !providerEnabled)
+        {
+            failoverText = english ? "Auto-Failover off" : "Авто-переключение: выкл";
+            failoverColor = "#9AA4AA";
+            failoverTooltip = english
                 ? "Auto-Failover is disabled for this provider in Automation Settings."
                 : "Авто-переключение отключено для этого провайдера в настройках.";
         }
         else if (recResult.HasRecommendation && recResult.RecommendedCandidate is not null)
         {
             var targetName = recResult.RecommendedCandidate.Profile.DisplayName;
-            AutoFailoverStatusText = L10n.IsEnglish
+            failoverText = english
                 ? $"Auto-Failover on · Fallback: {targetName}"
                 : $"Авто-переключение: вкл (Резерв: {targetName})";
-            AutoFailoverStatusColor = "#75D69C";
-            AutoFailoverStatusTooltip = recResult.GetExplanation(L10n.IsEnglish);
+            failoverColor = "#75D69C";
+            failoverTooltip = recResult.GetExplanation(english);
         }
         else
         {
-            AutoFailoverStatusText = L10n.IsEnglish ? "Auto-Failover on · No fallback" : "Авто-переключение: вкл (Нет резерва)";
-            AutoFailoverStatusColor = "#F59E0B";
-            AutoFailoverStatusTooltip = recResult.GetExplanation(L10n.IsEnglish);
+            failoverText = english ? "Auto-Failover on · No fallback" : "Авто-переключение: вкл (Нет резерва)";
+            failoverColor = "#F59E0B";
+            failoverTooltip = recResult.GetExplanation(english);
         }
 
         // Forecasting needs older account history for the historical fallback. The
         // calculator still isolates every profile and quota kind internally.
-        var historyPoints = await _repository.GetUsageHistoryAsync(provider: SelectedProvider);
+        var historyPoints = await _repository.GetUsageHistoryAsync(provider: provider);
         var forecastPoints = historyPoints.ToList();
         foreach (var profile in providerProfiles)
         {
@@ -301,7 +355,7 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
         var forecastAnalyses = AnalyticsDataCalculator.AnalyzeForecasts(
             forecastPoints,
             normalizedPlans,
-            english: L10n.IsEnglish);
+            english: english);
 
         var rows = new List<AccountRowViewModel>();
         foreach (var profile in providerProfiles)
@@ -325,14 +379,14 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
             {
                 accountForecasts.Add(new AccountForecastViewModel(
                     analysis,
-                    AnalyticsDataCalculator.GetFriendlyWindow(analysis.Kind, L10n.IsEnglish),
-                    L10n.IsEnglish));
+                    AnalyticsDataCalculator.GetFriendlyWindow(analysis.Kind, english),
+                    english));
             }
 
             rows.Add(new AccountRowViewModel(
                 cleanProfile,
                 usages.GetValueOrDefault(profile.Id),
-                L10n.IsEnglish,
+                english,
                 apiActive,
                 showFullEmail,
                 candidate,
@@ -346,12 +400,9 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
             .OrderByDescending(x => x.IsCurrentlyUsed)
             .ThenByDescending(x => x.CandidateInfo?.IsEligible == true)
             .ThenByDescending(x => x.RecommendationScore)
-            .ThenBy(x => x.Profile.DisplayName, StringComparer.CurrentCultureIgnoreCase);
-
-        Accounts.Clear();
-        foreach (var row in sorted) Accounts.Add(row);
-        _ = _stateSync.SyncStateAsync();
-        _ = CheckLiveMismatchAsync();
+            .ThenBy(x => x.Profile.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        return new ProfilesSnapshot(sorted, recResult, failoverText, failoverColor, failoverTooltip);
     }
 
     public async Task ReloadOfficialApiUsageAsync()
@@ -420,17 +471,19 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
         _setStatusMessage?.Invoke(T("Обновляем лимиты...", "Refreshing usage..."));
         try
         {
-            await _usageRefresh.RefreshAllAsync();
-            var apiProfiles = await _apiConnections.GetAllAsync();
-            if (apiProfiles.Count > 0)
+            // The refresh does blocking SQLite/vault/session-file work before its first network
+            // await; run it on the pool so the window stays responsive.
+            var hasApiProfiles = await Task.Run(async () =>
             {
-                var apiTasks = apiProfiles.Select(async p =>
+                await _usageRefresh.RefreshAllAsync();
+                var apiProfiles = await _apiConnections.GetAllAsync();
+                await Task.WhenAll(apiProfiles.Select(async p =>
                 {
                     try { await _apiConnections.RefreshUsageAsync(p.Id); } catch { }
-                });
-                await Task.WhenAll(apiTasks);
-                await ReloadOfficialApiUsageAsync();
-            }
+                }));
+                return apiProfiles.Count > 0;
+            });
+            if (hasApiProfiles) await ReloadOfficialApiUsageAsync();
             await TouchLiveProfilesAsync();
             LastUpdatedText = T("Данные обновлены: ", "Updated: ") + DateTime.Now.ToString("HH:mm");
             _setStatusMessage?.Invoke(T("Лимиты обновлены", "Usage updated"));
@@ -452,7 +505,8 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
         _setStatusMessage?.Invoke(T($"Обновляем «{row.Profile.DisplayName}»...", $"Refreshing “{row.Profile.DisplayName}”..."));
         try
         {
-            await _usageRefresh.RefreshOneAsync(row.Profile.Id);
+            var profileId = row.Profile.Id;
+            await Task.Run(() => _usageRefresh.RefreshOneAsync(profileId));
             await TouchLiveProfilesAsync();
             LastUpdatedText = T("Данные обновлены: ", "Updated: ") + DateTime.Now.ToString("HH:mm");
             _setStatusMessage?.Invoke(T($"Лимиты «{row.Profile.DisplayName}» обновлены", $"Usage for “{row.Profile.DisplayName}” updated"));
@@ -486,7 +540,13 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
             switch (row.Profile.Provider)
             {
                 case AccountProvider.Codex:
-                    await _processes.LaunchLoginAsync();
+                    // Signing in rewrites auth.json, which may hold a different (working) account:
+                    // save it and close Codex first, exactly like adding an account.
+                    var prepared = await _switcher.PrepareNewLoginAsync();
+                    if (!prepared.Success)
+                        throw new InvalidOperationException(prepared.RequiresCurrentSessionCapture
+                            ? T("Текущая сессия Codex на ПК не сохранена. Сохраните её, прежде чем входить в другой аккаунт.", "The current Codex session on this PC is not saved. Save it before signing in to another account.")
+                            : prepared.Message);
                     _setStatusMessage?.Invoke(T(
                         "Завершите вход в Codex. После этого обновите лимиты.",
                         "Complete Codex sign-in, then refresh usage."));
@@ -497,8 +557,8 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
                 case AccountProvider.Antigravity:
                     await _antigravity.LaunchLoginAsync();
                     _setStatusMessage?.Invoke(T(
-                        "Войдите в текущий аккаунт Antigravity, затем обновите лимиты.",
-                        "Sign in to the current Antigravity account, then refresh usage."));
+                        "Войдите в текущий аккаунт Antigravity IDE, затем обновите лимиты.",
+                        "Sign in to the current Antigravity IDE account, then refresh usage."));
                     break;
             }
         }
@@ -534,14 +594,18 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
         }
     }
 
-    public async Task TouchLiveProfilesAsync()
+    // Reads every provider's live session files, so keep it off the UI thread.
+    public Task TouchLiveProfilesAsync() => Task.Run(TouchLiveProfilesCoreAsync);
+
+    private async Task TouchLiveProfilesCoreAsync()
     {
         var now = DateTimeOffset.UtcNow;
+        var settings = await _repository.GetSettingsAsync();
         var liveProfiles = new[]
         {
-            await _switcher.GetLiveProfileAsync(),
-            await _claude.GetLiveProfileAsync(),
-            await _antigravity.GetLiveProfileAsync()
+            settings.TrackCodex ? await _switcher.GetLiveProfileAsync() : null,
+            settings.TrackClaude ? await _claude.GetLiveProfileAsync() : null,
+            settings.TrackAntigravity ? await _antigravity.GetLiveProfileAsync() : null
         };
 
         foreach (var live in liveProfiles.Where(x => x is not null).Cast<AccountProfile>())
@@ -550,6 +614,55 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
                 await _repository.SetActiveAsync(live.Id, now);
             else
                 await _repository.UpsertProfileAsync(live with { LastUsedAt = now, UpdatedAt = now });
+        }
+    }
+
+    public bool CanRedeemResetCredits => _resetCredits is not null;
+
+    // Redeems one Codex saved reset for the account and refreshes its usage. Uses the vault
+    // copy of the session, which the refresh cycle keeps in sync with the live auth.json.
+    public async Task<ResetCreditRedeemResult> RedeemResetCreditAsync(AccountRowViewModel row)
+    {
+        if (_resetCredits is null || !row.IsCodex)
+            return new(false, "unsupported", 0, T("Недоступно для этого аккаунта.", "Not available for this account."));
+        _setBusy?.Invoke(true);
+        _setStatusMessage?.Invoke(T($"Активируем ресет для «{row.Profile.DisplayName}»...", $"Redeeming a reset for “{row.Profile.DisplayName}”..."));
+        try
+        {
+            var profileId = row.Profile.Id;
+            var result = await Task.Run(async () =>
+            {
+                var auth = await _vault.ReadAsync(profileId);
+                try { return await _resetCredits.RedeemAsync(auth); }
+                finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(auth); }
+            });
+            await _repository.AddHistoryAsync("free_reset", profileId,
+                $"{row.Profile.DisplayName}: saved reset redeem — {result.Code}", result.Success);
+            if (result.Success || result.Code == "nothing_to_reset" || result.Code == "no_credit")
+                await Task.Run(() => _usageRefresh.RefreshOneAsync(profileId));
+            await ReloadProfilesAsync();
+            if (_onHistoryUpdated is not null) await _onHistoryUpdated();
+            var message = result.Code switch
+            {
+                "reset" => T($"Ресет активирован: сброшено окон — {result.WindowsReset}.", $"Reset redeemed: {result.WindowsReset} window(s) cleared."),
+                "nothing_to_reset" => T("Сбрасывать нечего: лимиты и так полные. Ресет не потрачен.", "Nothing to reset: limits are already full. The reset was not spent."),
+                "no_credit" => T("Нет доступных сохранённых ресетов.", "No saved resets available."),
+                "already_redeemed" => T("Этот ресет уже использован.", "This reset was already redeemed."),
+                "unauthorized" => T("Сессия аккаунта устарела — переключитесь на него и войдите заново.", "The account session expired — switch to it and sign in again."),
+                _ => result.Message
+            };
+            _setStatusMessage?.Invoke(message);
+            return result with { Message = message };
+        }
+        catch (Exception ex)
+        {
+            var message = T("Не удалось активировать ресет: ", "Could not redeem the reset: ") + ex.Message;
+            _setStatusMessage?.Invoke(message);
+            return new(false, "error", 0, message);
+        }
+        finally
+        {
+            _setBusy?.Invoke(false);
         }
     }
 
@@ -571,7 +684,7 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
         {
             var providerName = row.Profile.Provider switch
             {
-                AccountProvider.Antigravity => "Antigravity",
+                AccountProvider.Antigravity => "Antigravity IDE",
                 AccountProvider.Claude => "Claude",
                 _ => "Codex"
             };
@@ -732,7 +845,9 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
     {
         if (_identityService is null) return;
         _nextIdentitySweepAt = DateTimeOffset.UtcNow.AddHours(1);
-        await _identityService.RefreshDueAsync();
+        var identityService = _identityService;
+        try { await Task.Run(() => identityService.RefreshDueAsync()); }
+        catch { return; }
         await ReloadProfilesAsync();
     }
 
@@ -784,49 +899,52 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
     {
         var version = Interlocked.Increment(ref _liveCheckVersion);
         var targetProvider = SelectedProvider;
+        DetectedLiveSession? detected = null;
+        var failed = false;
         try
         {
-            var detected = await _liveSessionDetector.DetectAsync(targetProvider, fetchUsage: false);
-            if (version != Volatile.Read(ref _liveCheckVersion) || targetProvider != SelectedProvider)
-                return;
+            detected = await Task.Run(async () =>
+                (await _repository.GetSettingsAsync()).IsTracked(targetProvider)
+                    ? await _liveSessionDetector.DetectAsync(targetProvider, fetchUsage: false)
+                    : null);
+        }
+        catch { failed = true; }
+        ApplyLiveDetection(version, targetProvider, detected, failed);
+    }
 
-            if (detected is not null && detected.IsSaveable)
+    private void ApplyLiveDetection(long version, AccountProvider targetProvider, DetectedLiveSession? detected, bool failed)
+    {
+        if (version != Volatile.Read(ref _liveCheckVersion) || targetProvider != SelectedProvider)
+            return;
+
+        if (failed)
+        {
+            LiveMismatch = null;
+            HasUnsavedLiveSession = false;
+        }
+        else if (detected is not null && detected.IsSaveable)
+        {
+            if (detected.IsMismatch)
             {
-                if (detected.IsMismatch)
-                {
-                    LiveMismatch = new DetectedLiveSessionViewModel(detected, L10n.IsEnglish, _getShowFullEmail());
-                }
-                else
-                {
-                    LiveMismatch = null;
-                    _dismissedMismatchProviders.Remove(targetProvider);
-                }
-                HasUnsavedLiveSession = detected.MatchedProfile is null;
+                LiveMismatch = new DetectedLiveSessionViewModel(detected, L10n.IsEnglish, _getShowFullEmail());
             }
             else
             {
                 LiveMismatch = null;
-                HasUnsavedLiveSession = false;
                 _dismissedMismatchProviders.Remove(targetProvider);
             }
+            HasUnsavedLiveSession = detected.MatchedProfile is null;
         }
-        catch
+        else
         {
-            if (version == Volatile.Read(ref _liveCheckVersion) && targetProvider == SelectedProvider)
-            {
-                LiveMismatch = null;
-                HasUnsavedLiveSession = false;
-            }
+            LiveMismatch = null;
+            HasUnsavedLiveSession = false;
+            _dismissedMismatchProviders.Remove(targetProvider);
         }
-        finally
-        {
-            if (version == Volatile.Read(ref _liveCheckVersion) && targetProvider == SelectedProvider)
-            {
-                OnPropertyChanged(nameof(LiveMismatch));
-                OnPropertyChanged(nameof(ShowLiveMismatchBanner));
-                OnPropertyChanged(nameof(ProviderStatus));
-            }
-        }
+
+        OnPropertyChanged(nameof(LiveMismatch));
+        OnPropertyChanged(nameof(ShowLiveMismatchBanner));
+        OnPropertyChanged(nameof(ProviderStatus));
     }
 
     public void DismissLiveMismatch()
@@ -1081,6 +1199,13 @@ public sealed partial class AccountRowViewModel(
     public string RequiresLoginMessage => Profile.Status == AccountStatus.MissingCredentials
         ? T("Добавьте токен или авторизуйтесь в аккаунте.", "Add a token or sign in to the account.")
         : T("Войдите в аккаунт для получения актуальных лимитов.", "Sign in to retrieve current limits.");
+    public int ResetCredits => int.TryParse(Metadata(Profile.Note, "reset_credits"), out var credits) ? credits : 0;
+    public bool HasResetCredits => IsCodex && ResetCredits > 0;
+    public string ResetCreditsText => T($"🎁 Доступно бесплатных ресетов: {ResetCredits}", $"🎁 Free resets available: {ResetCredits}");
+    public string RedeemResetText => T("Использовать ресет", "Redeem reset");
+    public string RedeemResetTooltip => T(
+        "Сохранённый ресет сразу обнуляет счётчики 5ч и недельного лимита этого аккаунта (как /usage в Codex). Если лимиты и так полные, ресет не тратится.",
+        "A saved reset clears this account's 5h and weekly counters right away (same as /usage in Codex). If the limits are already full, the reset is not spent.");
     public bool IsAntigravity => Profile.Provider == AccountProvider.Antigravity;
     public bool IsClaude => Profile.Provider == AccountProvider.Claude;
     public bool IsCodex => Profile.Provider == AccountProvider.Codex;
@@ -1440,7 +1565,7 @@ public sealed partial class DetectedLiveSessionViewModel(DetectedLiveSession ses
     public string PlanBorderColor => PlanPresentation.BadgeBorderHex;
     public bool HasPlan => !string.IsNullOrWhiteSpace(PlanType);
     public AccountProvider Provider => Session.Provider;
-    public string ProviderName => Session.Provider.ToString();
+    public string ProviderName => ProviderDisplay.Name(Session.Provider);
     public IReadOnlyList<QuotaRowViewModel> Quotas { get; } = OrderQuotas(session.Usage?.Windows, english, session.Usage?.FetchedAt);
     public bool HasQuotas => Quotas.Count > 0;
     public string MismatchTitle => L10n.Get("LiveMismatchTitle");

@@ -1,7 +1,7 @@
 {
   "name": "vscode-agentswitcher",
-  "displayName": "AgentSwitcher Status & Quick Switch",
-  "description": "Real-time AI agent quota status bar and 1-click switcher for Codex, Claude, and Antigravity in VS Code & Cursor",
+  "displayName": "Agent Switcher",
+  "description": "Active account and remaining quota for Codex, Claude and Antigravity IDE in the status bar, with quick switching.",
   "version": "1.0.0",
   "publisher": "AgentSwitcher",
   "engines": {

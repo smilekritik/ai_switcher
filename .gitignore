@@ -38,3 +38,8 @@ Thumbs.db
 ehthumbs.db
 Desktop.ini
 .BIN/
+
+## Local tooling
+*.code-workspace
+AGENTS.md
+skills-lock.json

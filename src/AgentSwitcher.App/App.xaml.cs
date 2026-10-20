@@ -116,7 +116,9 @@ public partial class App : System.Windows.Application
         services.AddSingleton<IMigrationService, LegacyMigrationService>();
         services.AddSingleton<ICredentialStoreConfigurator, CredentialStoreConfigurator>();
         services.AddSingleton(new HttpClient { Timeout = TimeSpan.FromSeconds(12) });
-        services.AddSingleton<IUsageProvider, CodexUsageProvider>();
+        services.AddSingleton<CodexUsageProvider>();
+        services.AddSingleton<IUsageProvider>(sp => sp.GetRequiredService<CodexUsageProvider>());
+        services.AddSingleton<ICodexResetCreditService>(sp => sp.GetRequiredService<CodexUsageProvider>());
         services.AddSingleton<IClaudeUsageProvider, ClaudeUsageProvider>();
         services.AddSingleton<IAntigravityUsageProvider, AntigravityUsageProvider>();
         services.AddSingleton<INotificationSettingsRepository, SqliteNotificationSettingsRepository>();
@@ -139,6 +141,10 @@ public partial class App : System.Windows.Application
         var repository = _services.GetRequiredService<IProfileRepository>();
         await repository.InitializeAsync();
         await _services.GetRequiredService<INotificationSettingsRepository>().InitializeAsync();
+        // Before anything compares sessions: bring older Codex fingerprints in line with each
+        // profile's own saved session so no saved account is mistaken for an unknown one.
+        try { await _services.GetRequiredService<IAccountSwitchService>().RepairProfileIdentitiesAsync(); }
+        catch { /* best effort; switching repairs lazily as well */ }
         var apiConnectionService = _services.GetRequiredService<IApiConnectionService>();
         await apiConnectionService.InitializeAsync();
         L10n.Apply((await repository.GetSettingsAsync()).Language);
@@ -179,6 +185,9 @@ public partial class App : System.Windows.Application
         {
             window.ShowInTaskbar = false;
             window.Hide();
+            _ = window.EnsureInitializedAsync().ContinueWith(
+                t => _ = WriteErrorAsync("startup-error.log", t.Exception!.GetBaseException()),
+                TaskContinuationOptions.OnlyOnFaulted);
         }
         else
         {

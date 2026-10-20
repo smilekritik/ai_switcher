@@ -28,6 +28,9 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     [ObservableProperty] private bool startMinimizedToTray;
     [ObservableProperty] private bool minimizeToTrayOnClose = true;
     [ObservableProperty] private bool showFullEmailAddresses;
+    [ObservableProperty] private bool trackCodex = true;
+    [ObservableProperty] private bool trackClaude = true;
+    [ObservableProperty] private bool trackAntigravity = true;
 
     public event Action<bool>? ShowFullEmailAddressesChanged;
     public event Func<Task>? SettingsChanged;
@@ -69,12 +72,19 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     public string TraySettingsHelp => T("Выберите, какие разделы и аккаунты показывать в меню трея. API-профили туда не добавляются.", "Choose which sections and accounts appear in the tray menu. API profiles are never added there.");
     public string TrayCodexText => T("Показывать Codex", "Show Codex");
     public string TrayClaudeText => T("Показывать Claude", "Show Claude");
-    public string TrayAntigravityText => T("Показывать Antigravity", "Show Antigravity");
+    public string TrayAntigravityText => T("Показывать Antigravity IDE", "Show Antigravity IDE");
     public string TrayAntigravityGeminiText => T("Модели Gemini (5ч / 7д)", "Gemini models (5h / 7d)");
     public string TrayAntigravityClaudeText => T("Модели Claude / GPT (5ч / 7д)", "Claude / GPT models (5h / 7d)");
     public string TrayPerAccountHelp => T(
-        "Видимость Gemini и Claude настраивается отдельно в меню ⋮ каждого аккаунта Antigravity.",
-        "Configure Gemini and Claude visibility from each Antigravity account's ⋮ menu.");
+        "Видимость Gemini и Claude настраивается отдельно в меню ⋮ каждого аккаунта Antigravity IDE.",
+        "Configure Gemini and Claude visibility from each Antigravity IDE account's ⋮ menu.");
+    public string TrackingSettingsTitle => T("Отслеживание провайдеров", "Provider tracking");
+    public string TrackingSettingsHelp => T(
+        "Отключённый провайдер полностью игнорируется: лимиты не запрашиваются, сессия на ПК не проверяется, авто-переключение и уведомления не работают, вкладка и раздел в трее скрываются. Сохранённые аккаунты остаются.",
+        "A disabled provider is ignored completely: no usage requests, no live-session checks, no Auto-Failover or notifications, and its tab and tray section are hidden. Saved accounts are kept.");
+    public string TrackCodexText => T("Отслеживать Codex", "Track Codex");
+    public string TrackClaudeText => T("Отслеживать Claude", "Track Claude");
+    public string TrackAntigravityText => T("Отслеживать Antigravity IDE", "Track Antigravity IDE");
     public string SettingsText => T("Настройки", "Settings");
     public string AboutText => T("О программе", "About");
     public string SettingsTitle => T("Настройки", "Settings");
@@ -93,6 +103,9 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         StartMinimizedToTray = settings.StartMinimizedToTray;
         MinimizeToTrayOnClose = settings.MinimizeToTrayOnClose;
         ShowFullEmailAddresses = settings.ShowFullEmailAddresses;
+        TrackCodex = settings.TrackCodex;
+        TrackClaude = settings.TrackClaude;
+        TrackAntigravity = settings.TrackAntigravity;
         IsDarkTheme = settings.Theme != "Light";
         AccountSort = FromSortSetting(settings.AccountSort);
         SelectedLanguage = settings.Language == "ru-RU" ? "Русский" : "English";
@@ -127,6 +140,11 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(TrayAntigravityGeminiText));
         OnPropertyChanged(nameof(TrayAntigravityClaudeText));
         OnPropertyChanged(nameof(TrayPerAccountHelp));
+        OnPropertyChanged(nameof(TrackingSettingsTitle));
+        OnPropertyChanged(nameof(TrackingSettingsHelp));
+        OnPropertyChanged(nameof(TrackCodexText));
+        OnPropertyChanged(nameof(TrackClaudeText));
+        OnPropertyChanged(nameof(TrackAntigravityText));
         OnPropertyChanged(nameof(SettingsText));
         OnPropertyChanged(nameof(AboutText));
         OnPropertyChanged(nameof(SettingsTitle));
@@ -172,6 +190,19 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         "По остатку" or "Remaining usage" => "Remaining",
         _ => "Recommended"
     };
+
+    public bool IsTracked(AccountProvider provider) => provider switch
+    {
+        AccountProvider.Codex => TrackCodex,
+        AccountProvider.Claude => TrackClaude,
+        AccountProvider.Antigravity => TrackAntigravity,
+        _ => true
+    };
+
+    public AccountProvider? FirstTrackedProvider() =>
+        new[] { AccountProvider.Codex, AccountProvider.Claude, AccountProvider.Antigravity }
+            .Cast<AccountProvider?>()
+            .FirstOrDefault(x => IsTracked(x!.Value));
 
     private string T(string ru, string en) => SelectedLanguage == "English" ? en : ru;
 }

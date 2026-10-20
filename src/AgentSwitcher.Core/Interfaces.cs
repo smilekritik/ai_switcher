@@ -73,6 +73,14 @@ public interface IUsageProvider
     Task<UsageSnapshot> FetchAsync(Guid profileId, ReadOnlyMemory<byte> authBytes, CancellationToken cancellationToken = default);
 }
 
+// Codex "saved resets": rate-limit resets the account was granted and can redeem on demand
+// (the same credits Codex's /usage command offers).
+public interface ICodexResetCreditService
+{
+    Task<IReadOnlyList<ResetCredit>> ListAsync(ReadOnlyMemory<byte> authBytes, CancellationToken cancellationToken = default);
+    Task<ResetCreditRedeemResult> RedeemAsync(ReadOnlyMemory<byte> authBytes, string? creditId = null, CancellationToken cancellationToken = default);
+}
+
 public interface IClaudeUsageProvider
 {
     Task<UsageSnapshot> FetchAsync(AccountProfile profile, ReadOnlyMemory<byte> sessionBundle, CancellationToken cancellationToken = default);
@@ -175,6 +183,9 @@ public interface IAccountSwitchService
     Task<SwitchResult> SwitchAsync(Guid targetProfileId, bool stopRunningCodex, CancellationToken cancellationToken = default);
     Task<SwitchResult> SwitchAsync(Guid targetProfileId, bool stopRunningCodex, IProgress<SwitchProgress>? progress, CancellationToken cancellationToken = default);
     Task<SwitchResult> RestoreLatestAsync(CancellationToken cancellationToken = default);
+    // Re-derives each saved Codex profile's identity from its own vault copy (fixes fingerprints
+    // written by older versions, records who each session belongs to). Never deletes anything.
+    Task RepairProfileIdentitiesAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
 
 public interface IClaudeSessionService

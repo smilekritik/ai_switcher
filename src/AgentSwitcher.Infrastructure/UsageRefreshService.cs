@@ -31,15 +31,17 @@ public sealed class UsageRefreshService(
         try
         {
             var profiles = await repository.GetProfilesAsync(cancellationToken);
-            var targets = includePaused
-                ? profiles
-                : profiles.Where(p => !p.IsPaused && p.Status != AccountStatus.Paused).ToList();
+            var settings = await repository.GetSettingsAsync(cancellationToken);
+            var targets = profiles
+                .Where(p => settings.IsTracked(p.Provider))
+                .Where(p => includePaused || (!p.IsPaused && p.Status != AccountStatus.Paused))
+                .ToList();
 
             var tasks = targets.Select(async profile =>
             {
                 try
                 {
-                    return await RefreshOneCoreAsync(profile.Id, cancellationToken);
+                    return await RefreshOneCoreAsync(profile.Id, settings, cancellationToken);
                 }
                 catch
                 {
@@ -60,17 +62,19 @@ public sealed class UsageRefreshService(
         await _refreshLock.WaitAsync(cancellationToken);
         try
         {
-            var result = await RefreshOneCoreAsync(profileId, cancellationToken);
+            var result = await RefreshOneCoreAsync(profileId, null, cancellationToken);
             Refreshed?.Invoke();
             return result;
         }
         finally { _refreshLock.Release(); }
     }
 
-    private async Task<UsageRefreshResult?> RefreshOneCoreAsync(Guid profileId, CancellationToken cancellationToken)
+    private async Task<UsageRefreshResult?> RefreshOneCoreAsync(Guid profileId, AppSettings? settings, CancellationToken cancellationToken)
     {
         var profile = await repository.GetProfileAsync(profileId, cancellationToken);
         if (profile is null) return null;
+        settings ??= await repository.GetSettingsAsync(cancellationToken);
+        if (!settings.IsTracked(profile.Provider)) return null;
         if (!profile.IsActive && !await vault.ExistsAsync(profile.Id, cancellationToken)) return null;
         var previous = await repository.GetLatestUsageAsync(profile.Id, cancellationToken);
         var previousStatus = profile.Status;
@@ -138,14 +142,18 @@ public sealed class UsageRefreshService(
                     try
                     {
                         var liveDesc = inspector.Inspect(liveBytes);
-                        var matches = liveDesc.Fingerprint == profile.Fingerprint ||
-                            (!string.IsNullOrWhiteSpace(liveDesc.SuggestedEmail) && !string.IsNullOrWhiteSpace(profile.Email) && string.Equals(liveDesc.SuggestedEmail, profile.Email, StringComparison.OrdinalIgnoreCase));
-                        if (matches)
+                        // Copy the live tokens into this profile's vault slot only when they are
+                        // provably the same person in the same workspace. An e-mail match alone
+                        // (personal plan vs. company seat) used to overwrite the saved account.
+                        if (CodexSessionMatcher.Matches(profile, liveDesc))
                         {
                             await vault.SaveAsync(profile.Id, liveBytes, cancellationToken);
-                            if (string.IsNullOrWhiteSpace(profile.Email) && !string.IsNullOrWhiteSpace(liveDesc.SuggestedEmail))
+                            var updated = CodexSessionMatcher.Stamp(profile, liveDesc);
+                            if (string.IsNullOrWhiteSpace(updated.Email) && !string.IsNullOrWhiteSpace(liveDesc.SuggestedEmail))
+                                updated = updated with { Email = liveDesc.SuggestedEmail };
+                            if (!ReferenceEquals(updated, profile))
                             {
-                                profile = profile with { Email = liveDesc.SuggestedEmail, UpdatedAt = DateTimeOffset.UtcNow };
+                                profile = updated with { UpdatedAt = DateTimeOffset.UtcNow };
                                 await repository.UpsertProfileAsync(profile, cancellationToken);
                             }
                             authBytes = liveBytes;
@@ -193,6 +201,11 @@ public sealed class UsageRefreshService(
                 AccountProvider.Antigravity => await antigravityProvider.FetchAsync(profile, authBytes, cancellationToken),
                 _ => await provider.FetchAsync(profile.Id, authBytes, cancellationToken)
             };
+            var isAuthFailure = !snapshot.Success && (snapshot.Message.Contains("повторный вход", StringComparison.OrdinalIgnoreCase) || snapshot.Message.Contains("login required", StringComparison.OrdinalIgnoreCase));
+            // See the auth-failure handling below: a saved Codex account's access token simply aged out.
+            var savedCodexTokenExpired = isAuthFailure && profile.Provider == AccountProvider.Codex && !profile.IsActive;
+            if (savedCodexTokenExpired)
+                snapshot = snapshot with { Message = "Токен доступа устарел — Codex обновит его при переключении на этот аккаунт. Показаны сохранённые данные." };
             if (!snapshot.Success)
             {
                 var cachedPrevious = profile.Provider == AccountProvider.Antigravity &&
@@ -219,7 +232,19 @@ public sealed class UsageRefreshService(
             }
 
             await repository.SaveUsageAsync(snapshot, cancellationToken);
-            var isAuthFailure = !snapshot.Success && (snapshot.Message.Contains("повторный вход", StringComparison.OrdinalIgnoreCase) || snapshot.Message.Contains("login required", StringComparison.OrdinalIgnoreCase));
+
+            // Track the provider's saved-reset count on the profile so a newly granted reset can
+            // be detected (and shown) across refreshes and app restarts.
+            int? previousResetCredits = int.TryParse(Metadata(profile.Note, "reset_credits"), out var storedCredits) ? storedCredits : null;
+            if (snapshot.Success && snapshot.ResetCreditsAvailable is int resetCredits && resetCredits != previousResetCredits)
+            {
+                profile = profile with
+                {
+                    Note = AccountProfileExtensions.MergeMetadata(profile.Note, ("reset_credits", resetCredits.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+                    UpdatedAt = DateTimeOffset.UtcNow
+                };
+                await repository.UpsertProfileAsync(profile, cancellationToken);
+            }
             if (snapshot.Success)
             {
                 _authFailStreak.TryRemove(profile.Id, out _);
@@ -233,6 +258,16 @@ public sealed class UsageRefreshService(
                     }, cancellationToken);
                 }
             }
+            else if (savedCodexTokenExpired)
+            {
+                // A saved (not live) Codex account only has its last access token, which expires
+                // after some days while its refresh token stays valid; Codex renews it on the
+                // first start after switching. Marking it "Sign-in required" blocked switching to
+                // a perfectly good account, so keep it switchable and just show cached data.
+                _authFailStreak.TryRemove(profile.Id, out _);
+                if (profile.Status == AccountStatus.ReauthRequired)
+                    await repository.UpsertProfileAsync(profile with { Status = AccountStatus.Available, UpdatedAt = DateTimeOffset.UtcNow }, cancellationToken);
+            }
             else if (isAuthFailure)
             {
                 // Only mark ReauthRequired (and thus notify) after repeated failures — one stale
@@ -242,8 +277,22 @@ public sealed class UsageRefreshService(
                     await repository.UpsertProfileAsync(profile with { Status = AccountStatus.ReauthRequired, UpdatedAt = DateTimeOffset.UtcNow }, cancellationToken);
             }
             var updatedProfile = await repository.GetProfileAsync(profile.Id, cancellationToken) ?? profile;
-            var result = new UsageRefreshResult(updatedProfile, previous, snapshot, previousStatus, updatedProfile.Status);
-            await notificationDispatcher.DispatchAsync(notificationDetector.Detect(result), cancellationToken);
+            var result = new UsageRefreshResult(updatedProfile, previous, snapshot, previousStatus, updatedProfile.Status, previousResetCredits);
+            var events = notificationDetector.Detect(result);
+            foreach (var evt in events)
+            {
+                // Free resets go to the activity log too, so they can be looked up later.
+                if (evt.Type == NotificationEventType.UnscheduledReset)
+                    await repository.AddHistoryAsync("free_reset", profile.Id,
+                        evt.Detail.Contains("credit-used", StringComparison.Ordinal)
+                            ? $"{profile.DisplayName}: saved reset redeemed ({evt.WindowKind} {evt.PreviousPercent:0}% → {evt.CurrentPercent:0}%)"
+                            : $"{profile.DisplayName}: unscheduled reset ({evt.WindowKind} {evt.PreviousPercent:0}% → {evt.CurrentPercent:0}%)",
+                        true, cancellationToken);
+                else if (evt.Type == NotificationEventType.ResetCreditAvailable)
+                    await repository.AddHistoryAsync("reset_credit", profile.Id, $"{profile.DisplayName}: saved resets available: {evt.Detail}", true, cancellationToken);
+            }
+            LocalNotificationFeed.Publish(events);
+            await notificationDispatcher.DispatchAsync(events, cancellationToken);
             return result;
         }
         finally { CryptographicOperations.ZeroMemory(authBytes); }

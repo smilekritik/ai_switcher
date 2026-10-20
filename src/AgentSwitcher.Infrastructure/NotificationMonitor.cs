@@ -80,6 +80,7 @@ public sealed class NotificationMonitor(
                                     {
                                         foreach (var prov in new[] { AccountProvider.Codex, AccountProvider.Claude, AccountProvider.Antigravity })
                                         {
+                                            if (!settings.IsTracked(prov)) continue;
                                             await autoFailover.EvaluateAndFailoverAsync(prov, _cancellation.Token);
                                         }
                                     }

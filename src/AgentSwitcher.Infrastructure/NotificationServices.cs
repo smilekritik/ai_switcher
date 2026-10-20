@@ -16,9 +16,29 @@ public sealed class NotificationEventDetector : INotificationEventDetector
 
     public IReadOnlyList<NotificationEvent> Detect(UsageRefreshResult refresh)
     {
-        if (!_initialized.TryAdd(refresh.Profile.Id, true)) return DetectTransitions(refresh);
-        _failures[refresh.Profile.Id] = refresh.Current?.Success == false ? 1 : 0;
-        return [];
+        // The saved-reset count is persisted on the profile, so a reset granted while the app
+        // was closed is still reported on the first refresh after start.
+        var creditEvent = DetectResetCredit(refresh);
+        IReadOnlyList<NotificationEvent> events;
+        if (!_initialized.TryAdd(refresh.Profile.Id, true)) events = DetectTransitions(refresh);
+        else
+        {
+            _failures[refresh.Profile.Id] = refresh.Current?.Success == false ? 1 : 0;
+            events = [];
+        }
+        return creditEvent is null ? events : [.. events, creditEvent];
+    }
+
+    private static NotificationEvent? DetectResetCredit(UsageRefreshResult refresh)
+    {
+        if (refresh.Current is not { Success: true, ResetCreditsAvailable: int available }) return null;
+        var before = refresh.PreviousResetCredits ?? 0;
+        if (available <= before) return null;
+        var now = refresh.Current.FetchedAt;
+        return new NotificationEvent(NotificationEventType.ResetCreditAvailable,
+            $"{refresh.Profile.Id:N}:reset-credit:{available}:{now.UtcTicks}", refresh.Profile.Id,
+            refresh.Profile.Provider.ToString(), refresh.Profile.DisplayName, "", before, available, null, now,
+            available.ToString(CultureInfo.InvariantCulture));
     }
 
     public NotificationEvent? DetectAccountSwitch(AccountProfile profile, DateTimeOffset occurredAt) => new(
@@ -79,16 +99,32 @@ public sealed class NotificationEventDetector : INotificationEventDetector
             events.Add(Create(refresh.Profile, NotificationEventType.RefreshFailures, now, detail: "refresh-restored"));
 
         if (refresh.Previous?.Success != true) return events;
+        // A provider-wide reset refills several windows at once; report it once per refresh.
+        var resetWindows = new List<(QuotaResetKind Kind, QuotaWindow Previous, QuotaWindow Current)>();
         foreach (var current in refresh.Current.Windows.Where(x => x.Source == QuotaSource.Automatic && x.PercentLeft is not null))
         {
             var previous = refresh.Previous.Windows.FirstOrDefault(x => WindowKey(x) == WindowKey(current) && x.PercentLeft is not null);
             if (previous?.PercentLeft is not double before || current.PercentLeft is not double after) continue;
+            var resetKind = QuotaResetClassifier.Classify(previous, current, now);
+            if (resetKind != QuotaResetKind.None) resetWindows.Add((resetKind, previous, current));
             if (before > 30 && after is > 0 and <= 30)
                 events.Add(Create(refresh.Profile, NotificationEventType.QuotaLow, now, current, before, after));
             if (before > 0 && after <= 0)
                 events.Add(Create(refresh.Profile, NotificationEventType.QuotaExhausted, now, current, before, after));
             if (before <= 0 && after > 0)
                 events.Add(Create(refresh.Profile, NotificationEventType.QuotaRecovered, now, current, before, after));
+        }
+        foreach (var group in resetWindows.GroupBy(x => x.Kind))
+        {
+            var first = group.First();
+            var type = group.Key == QuotaResetKind.Unscheduled ? NotificationEventType.UnscheduledReset : NotificationEventType.ScheduledReset;
+            // For a free reset, say whether it came from redeeming a saved reset.
+            var creditUsed = group.Key == QuotaResetKind.Unscheduled &&
+                refresh.PreviousResetCredits is int creditsBefore && refresh.Current.ResetCreditsAvailable is int creditsAfter && creditsAfter < creditsBefore;
+            var detail = string.Join(",", group.Select(x => x.Current.Kind)) + (creditUsed ? ";credit-used" : "");
+            var evt = Create(refresh.Profile, type, now, first.Current, first.Previous.PercentLeft, first.Current.PercentLeft, detail);
+            // Keep the announced reset time that was skipped, so the message can say how early it came.
+            events.Add(type == NotificationEventType.UnscheduledReset ? evt with { ResetAt = first.Previous.ResetAt } : evt);
         }
         return events;
     }
@@ -112,97 +148,56 @@ public sealed class TelegramNotificationSender(HttpClient httpClient, IProfileRe
 
     public async Task<NotificationDeliveryResult> TestAsync(NotificationChannelSettings settings, string secret, CancellationToken cancellationToken = default)
     {
-        var auth = await SendWithRetryAsync(() => httpClient.GetAsync($"https://api.telegram.org/bot{Uri.EscapeDataString(secret)}/getMe", cancellationToken), cancellationToken);
-        if (!auth.Success) return auth;
-        var text = profileRepository is null
-            ? "Agent Switcher\nПодключение Telegram работает."
-            : await NotificationStatusFormatter.FormatAsync(profileRepository, cancellationToken);
-        return await SendTextAsync(settings.Destination, secret, text, cancellationToken);
+        var token = secret.Trim();
+        var auth = await SendWithRetryAsync(() => httpClient.GetAsync($"https://api.telegram.org/bot{Uri.EscapeDataString(token)}/getMe", cancellationToken), cancellationToken);
+        if (!auth.Success) return auth with { Message = SanitizeMessage(auth.Message, token) };
+        var html = profileRepository is null
+            ? "✅ <b>Agent Switcher</b>\nПодключение Telegram работает."
+            : TelegramHtml.Render(await NotificationStatusFormatter.BuildAsync(profileRepository, null, cancellationToken));
+        return await SendHtmlAsync(settings.Destination, token, html, cancellationToken);
     }
 
     public Task<NotificationDeliveryResult> SendAsync(NotificationChannelSettings settings, string secret, NotificationEvent notification, bool english, CancellationToken cancellationToken = default) =>
-        SendTextAsync(settings.Destination, secret, NotificationMessageFormatter.Format(notification, english, 4096), cancellationToken);
+        SendHtmlAsync(settings.Destination, secret.Trim(), TelegramHtml.Render(NotificationMessageFormatter.Build(notification, english)), cancellationToken);
+
+    public Task<NotificationDeliveryResult> SendStatusAsync(NotificationChannelSettings settings, string secret, StatusReport report, CancellationToken cancellationToken = default) =>
+        SendHtmlAsync(settings.Destination, secret.Trim(), TelegramHtml.Render(report), cancellationToken);
 
     public Task<NotificationDeliveryResult> SendStatusAsync(NotificationChannelSettings settings, string secret, string text, CancellationToken cancellationToken = default) =>
-        SendTextAsync(settings.Destination, secret, text, cancellationToken);
+        SendHtmlAsync(settings.Destination, secret.Trim(), TelegramHtml.E(text), cancellationToken);
 
-    private async Task<NotificationDeliveryResult> SendTextAsync(string chatId, string token, string text, CancellationToken cancellationToken)
+    private async Task<NotificationDeliveryResult> SendHtmlAsync(string chatId, string token, string html, CancellationToken cancellationToken)
     {
         try
         {
-            var result = await SendWithRetryAsync(() => httpClient.PostAsJsonAsync($"https://api.telegram.org/bot{Uri.EscapeDataString(token)}/sendMessage", new
+            var url = $"https://api.telegram.org/bot{Uri.EscapeDataString(token)}/sendMessage";
+            var result = await SendWithRetryAsync(() => httpClient.PostAsJsonAsync(url, new
             {
                 chat_id = chatId.Trim(),
-                text = ToMarkdownV2(text),
-                parse_mode = "MarkdownV2",
-                disable_web_page_preview = true
+                text = html,
+                parse_mode = "HTML",
+                link_preview_options = new { is_disabled = true }
             }, cancellationToken), cancellationToken);
 
+            // Should formatting ever be rejected, still deliver the message as plain text.
             if (!result.Success && result.Message.Contains("can't parse entities", StringComparison.OrdinalIgnoreCase))
             {
-                result = await SendWithRetryAsync(() => httpClient.PostAsJsonAsync($"https://api.telegram.org/bot{Uri.EscapeDataString(token)}/sendMessage", new
+                var plain = WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(html, "<[^>]+>", ""));
+                result = await SendWithRetryAsync(() => httpClient.PostAsJsonAsync(url, new
                 {
                     chat_id = chatId.Trim(),
-                    text = text,
-                    disable_web_page_preview = true
+                    text = plain,
+                    link_preview_options = new { is_disabled = true }
                 }, cancellationToken), cancellationToken);
             }
 
-            return result;
+            return result with { Message = SanitizeMessage(result.Message, token) };
         }
         catch (Exception ex)
         {
-            return new(false, ex.Message);
+            return new(false, SanitizeMessage(ex.Message, token));
         }
     }
-
-    public static string ToMarkdownV2(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return "";
-        try
-        {
-            var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-            for (var i = 0; i < lines.Length; i++)
-            {
-                var raw = lines[i];
-                if (string.IsNullOrEmpty(raw)) continue;
-                var quota = System.Text.RegularExpressions.Regex.Match(raw, @"^\s{2}(.+?) — (.+?) · (reset|сброс) (.+)$");
-                if (quota.Success)
-                {
-                    lines[i] = $"  *{EscapeMarkdownV2(quota.Groups[1].Value)}* — `{EscapeCode(quota.Groups[2].Value)}` · " +
-                        $"{EscapeMarkdownV2(quota.Groups[3].Value)} _{EscapeMarkdownV2(quota.Groups[4].Value)}_";
-                    continue;
-                }
-                if (char.IsWhiteSpace(raw[0]))
-                {
-                    var trimmed = raw.Trim();
-                    var arrowMatch = System.Text.RegularExpressions.Regex.Match(trimmed, @"^(.+?):\s*([0-9\.\—]+%?)\s*→\s*([0-9\.\—]+%?)$");
-                    if (arrowMatch.Success)
-                    {
-                        lines[i] = $"  *{EscapeMarkdownV2(arrowMatch.Groups[1].Value)}*: `{EscapeCode(arrowMatch.Groups[2].Value)}` → `*{EscapeCode(arrowMatch.Groups[3].Value)}*`";
-                        continue;
-                    }
-                    lines[i] = $"  _{EscapeMarkdownV2(trimmed)}_";
-                    continue;
-                }
-                var separator = raw.LastIndexOf(" · ", StringComparison.Ordinal);
-                lines[i] = separator > 0
-                    ? $"*{EscapeMarkdownV2(raw[..separator])}* · _{EscapeMarkdownV2(raw[(separator + 3)..])}_"
-                    : $"*{EscapeMarkdownV2(raw)}*";
-            }
-            return string.Join("\n", lines);
-        }
-        catch
-        {
-            return EscapeMarkdownV2(text);
-        }
-    }
-
-    private static string EscapeMarkdownV2(string value) =>
-        System.Text.RegularExpressions.Regex.Replace(value, @"([_\*\[\]\(\)~`>#+\-=|{}\.!\\])", @"\$1");
-
-    private static string EscapeCode(string value) => value.Replace("\\", "\\\\").Replace("`", "\\`");
-
     internal static async Task<NotificationDeliveryResult> SendWithRetryAsync(Func<Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
     {
         for (var attempt = 1; attempt <= 3; attempt++)
@@ -281,58 +276,99 @@ public sealed class DiscordNotificationSender(HttpClient httpClient, IProfileRep
     {
         var validation = Validate(settings, secret);
         if (validation is not null) return validation;
-        var text = profileRepository is null
-            ? "Agent Switcher\nПодключение Discord работает."
-            : await NotificationStatusFormatter.FormatAsync(profileRepository, cancellationToken);
-        return await SendTextAsync(settings, secret, text, cancellationToken);
-    }
-
-    public Task<NotificationDeliveryResult> SendStatusAsync(NotificationChannelSettings settings, string secret, string text, CancellationToken cancellationToken = default)
-    {
-        var validation = Validate(settings, secret);
-        return validation is null ? SendTextAsync(settings, secret, text, cancellationToken) : Task.FromResult(validation);
+        object[] embeds = profileRepository is null
+            ? [new { title = "✅ Agent Switcher", description = "Подключение Discord работает.", color = DiscordEmbeds.Color(NotificationTone.Success) }]
+            : DiscordEmbeds.Render(await NotificationStatusFormatter.BuildAsync(profileRepository, null, cancellationToken));
+        return await SendPayloadAsync(settings, secret, embeds, null, cancellationToken);
     }
 
     public Task<NotificationDeliveryResult> SendAsync(NotificationChannelSettings settings, string secret, NotificationEvent notification, bool english, CancellationToken cancellationToken = default)
     {
         var validation = Validate(settings, secret);
-        return validation is null ? SendTextAsync(settings, secret, NotificationMessageFormatter.Format(notification, english, 2000), cancellationToken) : Task.FromResult(validation);
+        return validation is null
+            ? SendPayloadAsync(settings, secret, [DiscordEmbeds.Render(NotificationMessageFormatter.Build(notification, english))], null, cancellationToken)
+            : Task.FromResult(validation);
     }
 
-    private async Task<NotificationDeliveryResult> SendTextAsync(NotificationChannelSettings settings, string secret, string text, CancellationToken cancellationToken)
+    public Task<NotificationDeliveryResult> SendStatusAsync(NotificationChannelSettings settings, string secret, StatusReport report, CancellationToken cancellationToken = default)
     {
+        var validation = Validate(settings, secret);
+        return validation is null ? SendPayloadAsync(settings, secret, DiscordEmbeds.Render(report), null, cancellationToken) : Task.FromResult(validation);
+    }
+
+    public Task<NotificationDeliveryResult> SendStatusAsync(NotificationChannelSettings settings, string secret, string text, CancellationToken cancellationToken = default)
+    {
+        var validation = Validate(settings, secret);
+        return validation is null
+            ? SendPayloadAsync(settings, secret, [], text.Length <= 2000 ? text : text[..1999] + "…", cancellationToken)
+            : Task.FromResult(validation);
+    }
+
+    private async Task<NotificationDeliveryResult> SendPayloadAsync(NotificationChannelSettings settings, string secret, object[] embeds, string? content, CancellationToken cancellationToken)
+    {
+        var key = NormalizeSecret(settings, secret);
         try
         {
-            var result = await TelegramNotificationSender.SendWithRetryAsync(() =>
+            var webhook = settings.DiscordMode == DiscordDeliveryMode.Webhook;
+            // Mentions are always disabled so an account name can never ping anyone.
+            var payload = new Dictionary<string, object>
             {
-                if (settings.DiscordMode == DiscordDeliveryMode.Webhook)
+                ["embeds"] = embeds,
+                ["allowed_mentions"] = new { parse = Array.Empty<string>() }
+            };
+            if (!string.IsNullOrEmpty(content)) payload["content"] = content;
+            if (webhook) payload["username"] = "Agent Switcher";
+
+            var result = await TelegramNotificationSender.SendWithRetryAsync(async () =>
+            {
+                if (webhook)
                 {
-                    var separator = secret.Contains('?') ? '&' : '?';
-                    return httpClient.PostAsJsonAsync(secret + separator + "wait=true", Payload(text), cancellationToken);
+                    var separator = key.Contains('?') ? '&' : '?';
+                    return await httpClient.PostAsJsonAsync(key + separator + "wait=true", payload, cancellationToken);
                 }
-                var request = new HttpRequestMessage(HttpMethod.Post, $"https://discord.com/api/v10/channels/{Uri.EscapeDataString(settings.Destination.Trim())}/messages")
+                using var request = new HttpRequestMessage(HttpMethod.Post, $"https://discord.com/api/v10/channels/{Uri.EscapeDataString(settings.Destination.Trim())}/messages")
                 {
-                    Content = JsonContent.Create(Payload(text))
+                    Content = JsonContent.Create(payload)
                 };
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bot", secret);
-                return httpClient.SendAsync(request, cancellationToken);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bot", key);
+                return await httpClient.SendAsync(request, cancellationToken);
             }, cancellationToken);
 
-            return result with { Message = TelegramNotificationSender.SanitizeMessage(result.Message, secret) };
+            return result with { Message = Explain(TelegramNotificationSender.SanitizeMessage(result.Message, key), result.StatusCode, webhook) };
         }
         catch (Exception ex)
         {
-            return new(false, TelegramNotificationSender.SanitizeMessage(ex.Message, secret));
+            return new(false, TelegramNotificationSender.SanitizeMessage(ex.Message, key));
         }
     }
 
-    private static object Payload(string text) => new { content = text, allowed_mentions = new { parse = Array.Empty<string>() } };
+    // Users often paste the token with its "Bot " prefix or stray whitespace.
+    private static string NormalizeSecret(NotificationChannelSettings settings, string secret)
+    {
+        var value = secret.Trim();
+        if (settings.DiscordMode == DiscordDeliveryMode.BotToken && value.StartsWith("Bot ", StringComparison.OrdinalIgnoreCase))
+            value = value[4..].Trim();
+        return value;
+    }
+
+    // Turns Discord's terse errors into an actionable hint.
+    private static string Explain(string message, int? status, bool webhook) => status switch
+    {
+        401 => webhook ? "Webhook URL is invalid or was deleted (401)." : "Bot token is invalid (401).",
+        403 => webhook ? message : "The bot has no access to this channel: add it to the server and allow View Channel, Send Messages and Embed Links (403).",
+        404 => webhook ? "Webhook not found — it was deleted or the URL is incomplete (404)." : "Channel not found — check the Channel ID (404).",
+        _ => message
+    };
 
     private static NotificationDeliveryResult? Validate(NotificationChannelSettings settings, string secret)
     {
+        var key = NormalizeSecret(settings, secret);
         if (settings.DiscordMode == DiscordDeliveryMode.BotToken)
-            return ulong.TryParse(settings.Destination, out _) ? null : new(false, "Discord Channel ID must be numeric.");
-        if (!Uri.TryCreate(secret, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+        {
+            if (key.Length == 0) return new(false, "Discord bot token is empty.");
+            return ulong.TryParse(settings.Destination.Trim(), out _) ? null : new(false, "Discord Channel ID must be numeric.");
+        }
+        if (!Uri.TryCreate(key, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
             !(uri.Host.Equals("discord.com", StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith(".discord.com", StringComparison.OrdinalIgnoreCase) ||
               uri.Host.Equals("discordapp.com", StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith(".discordapp.com", StringComparison.OrdinalIgnoreCase)) ||
             !uri.AbsolutePath.Contains("/api/webhooks/", StringComparison.OrdinalIgnoreCase))
@@ -340,7 +376,6 @@ public sealed class DiscordNotificationSender(HttpClient httpClient, IProfileRep
         return null;
     }
 }
-
 public sealed class NotificationDispatcher(
     INotificationSettingsRepository settingsRepository,
     INotificationSecretStore secretStore,
@@ -352,6 +387,7 @@ public sealed class NotificationDispatcher(
 
     private static bool IsAllowedByTray(NotificationEvent n, AppSettings appSettings)
     {
+        if (Enum.TryParse<AccountProvider>(n.Provider, true, out var provider) && !appSettings.IsTracked(provider)) return false;
         if (string.Equals(n.Provider, "Codex", StringComparison.OrdinalIgnoreCase) && !appSettings.TrayShowCodex) return false;
         if (string.Equals(n.Provider, "Claude", StringComparison.OrdinalIgnoreCase) && !appSettings.TrayShowClaude) return false;
         if (string.Equals(n.Provider, "Antigravity", StringComparison.OrdinalIgnoreCase))
@@ -524,17 +560,16 @@ public sealed class NotificationDispatcher(
                 var secret = await secretStore.ReadAsync(settings.Channel, cancellationToken);
                 if (string.IsNullOrWhiteSpace(secret)) continue;
 
-                var text = await NotificationStatusFormatter.FormatAsync(profileRepository, liveSessionDetector, cancellationToken);
-                if (string.IsNullOrWhiteSpace(text)) continue;
+                var report = await NotificationStatusFormatter.BuildAsync(profileRepository, liveSessionDetector, cancellationToken);
 
                 var sender = senders.FirstOrDefault(x => x.Channel == settings.Channel);
                 if (sender is null) continue;
 
                 NotificationDeliveryResult result;
                 if (sender is TelegramNotificationSender telegramSender)
-                    result = await telegramSender.SendStatusAsync(settings, secret, text, cancellationToken);
+                    result = await telegramSender.SendStatusAsync(settings, secret, report, cancellationToken);
                 else if (sender is DiscordNotificationSender discordSender)
-                    result = await discordSender.SendStatusAsync(settings, secret, text, cancellationToken);
+                    result = await discordSender.SendStatusAsync(settings, secret, report, cancellationToken);
                 else
                     result = await sender.TestAsync(settings, secret, cancellationToken);
 
@@ -602,86 +637,15 @@ public sealed class NotificationDispatcher(
         !(settings.Channel == NotificationChannelKind.Discord && settings.DiscordMode == DiscordDeliveryMode.BotToken && string.IsNullOrWhiteSpace(settings.Destination));
 }
 
-internal static class NotificationMessageFormatter
-{
-    public static string Format(NotificationEvent value, bool english, int maxLength)
-    {
-        var title = value.Type switch
-        {
-            NotificationEventType.QuotaLow => english ? "⚠ Low quota" : "⚠ Заканчиваются токены",
-            NotificationEventType.QuotaExhausted => english ? "⛔ Quota exhausted" : "⛔ Исчерпан лимит токенов",
-            NotificationEventType.QuotaRecovered => english ? "✅ Quota restored" : "✅ Лимит токенов восстановлен",
-            NotificationEventType.ReauthenticationRequired => english ? "🔐 Sign-in required" : "🔐 Требуется повторный вход",
-            NotificationEventType.AuthenticationRecovered => english ? "✅ Sign-in restored" : "✅ Авторизация восстановлена",
-            NotificationEventType.AccountSwitched => english ? "↔ Account switched" : "↔ Аккаунт переключён",
-            NotificationEventType.AutoFailover => english ? "⚡ Auto-Failover executed" : "⚡ Выполнен Auto-Failover",
-            NotificationEventType.RefreshFailures when value.Detail == "refresh-restored" => english ? "✅ Usage refresh restored" : "✅ Обновление лимитов восстановлено",
-            NotificationEventType.RefreshFailures => english ? "⚠ Usage refresh failed" : "⚠ Не удалось обновить лимиты",
-            NotificationEventType.ApiBudgetExhausted => english ? "⛔ API budget exhausted" : "⛔ API-бюджет исчерпан",
-            NotificationEventType.ApiBudgetRecovered => english ? "✅ API budget restored" : "✅ API-бюджет восстановлен",
-            _ => english ? "Agent Switcher notification" : "Уведомление Agent Switcher"
-        };
-
-        var windowLabel = ShortWindow(value.WindowKind, english);
-        var lines = new List<string>
-        {
-            title,
-            $"{value.Provider} · {Clean(value.ProfileName)}"
-        };
-
-        if (!string.IsNullOrWhiteSpace(windowLabel))
-        {
-            if (value.PreviousPercent is not null || value.CurrentPercent is not null)
-            {
-                var prev = value.PreviousPercent?.ToString("0.#") ?? "—";
-                var curr = value.CurrentPercent?.ToString("0.#") ?? "—";
-                lines.Add($"  {windowLabel}: {prev}% → {curr}%");
-            }
-            else
-            {
-                lines.Add($"  {windowLabel}");
-            }
-        }
-        else if (value.PreviousPercent is not null || value.CurrentPercent is not null)
-        {
-            var prev = value.PreviousPercent?.ToString("0.#") ?? "—";
-            var curr = value.CurrentPercent?.ToString("0.#") ?? "—";
-            lines.Add($"  {prev}% → {curr}%");
-        }
-
-        if (value.ResetAt is not null)
-        {
-            var relative = NotificationStatusFormatter.FormatRelative(value.ResetAt.Value, english);
-            lines.Add("  " + (english ? "reset " : "сброс ") + relative);
-        }
-
-        lines.Add("  " + (english ? "at " : "в ") + value.OccurredAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm"));
-        var text = string.Join(Environment.NewLine, lines);
-        return text[..Math.Min(text.Length, maxLength)];
-    }
-
-    private static string Clean(string value) => value.Replace("@everyone", "everyone", StringComparison.OrdinalIgnoreCase)
-        .Replace("@here", "here", StringComparison.OrdinalIgnoreCase).Replace('\r', ' ').Replace('\n', ' ').Trim();
-
-    private static string ShortWindow(string kind, bool english) => kind.ToLowerInvariant() switch
-    {
-        "gemini_5h" or "gemini_5_hour" or "gemini (5 ч)" or "gemini (5h)" or "gemini 5h" or "gemini: 5h" => english ? "Gemini 5h" : "Gemini 5ч",
-        "gemini_weekly" or "gemini_7d" or "gemini (неделя)" or "gemini (weekly)" or "gemini 7d" or "gemini week" or "gemini: weekly" => english ? "Gemini 7d" : "Gemini 7д",
-        "claude_gpt_5h" or "claude_5h" or "five_hour" or "5h" or "claude/gpt (5 ч)" or "claude/gpt (5h)" or "claude 5h" or "claude/gpt 5h" or "claude/gpt: 5h" => english ? "Claude 5h" : "Claude 5ч",
-        "claude_gpt_weekly" or "claude_weekly" or "seven_day" or "7d" or "claude/gpt (неделя)" or "claude/gpt (weekly)" or "claude 7d" or "claude/gpt 7d" or "claude/gpt week" or "claude/gpt: weekly" => english ? "Claude 7d" : "Claude 7д",
-        "monthly" or "30d" => english ? "30d" : "30д",
-        _ when kind.StartsWith("gemini", StringComparison.OrdinalIgnoreCase) => english ? "Gemini" : "Gemini",
-        _ when kind.StartsWith("claude", StringComparison.OrdinalIgnoreCase) => english ? "Claude" : "Claude",
-        _ => Clean(kind)
-    };
-}
-
 public static class NotificationStatusFormatter
 {
     public static Task<string> FormatAsync(IProfileRepository repository, CancellationToken cancellationToken) =>
         FormatAsync(repository, null, cancellationToken);
 
-    public static async Task<string> FormatAsync(IProfileRepository repository, ILiveSessionDetector? liveSessionDetector, CancellationToken cancellationToken)
+    public static async Task<string> FormatAsync(IProfileRepository repository, ILiveSessionDetector? liveSessionDetector, CancellationToken cancellationToken) =>
+        StatusReportText.ToPlainText(await BuildAsync(repository, liveSessionDetector, cancellationToken));
+
+    public static async Task<StatusReport> BuildAsync(IProfileRepository repository, ILiveSessionDetector? liveSessionDetector, CancellationToken cancellationToken)
     {
         var settings = await repository.GetSettingsAsync(cancellationToken);
         var english = settings.Language.StartsWith("en", StringComparison.OrdinalIgnoreCase);
@@ -690,111 +654,80 @@ public static class NotificationStatusFormatter
         foreach (var profile in profiles)
             rows.Add((profile, await repository.GetLatestUsageAsync(profile.Id, cancellationToken)));
 
-        var lines = new List<string> { "Agent Switcher" };
+        var sections = new List<StatusSection>();
         foreach (var provider in new[] { AccountProvider.Codex, AccountProvider.Claude, AccountProvider.Antigravity })
         {
+            if (!settings.IsTracked(provider)) continue;
             if (provider == AccountProvider.Codex && !settings.TrayShowCodex) continue;
             if (provider == AccountProvider.Claude && !settings.TrayShowClaude) continue;
             if (provider == AccountProvider.Antigravity && !settings.TrayShowAntigravity) continue;
 
-            var providerRows = rows.Where(x => x.Profile.Provider == provider)
-                .OrderByDescending(x => x.Profile.IsActive)
-                .ThenBy(x => x.Profile.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .ToArray();
-
-            var providerLines = new List<string>();
-            foreach (var row in providerRows)
+            var accounts = new List<StatusAccount>();
+            foreach (var row in rows.Where(x => x.Profile.Provider == provider)
+                         .OrderByDescending(x => x.Profile.IsActive)
+                         .ThenBy(x => x.Profile.DisplayName, StringComparer.CurrentCultureIgnoreCase))
             {
                 var plan = FriendlyPlan(row.Profile.Provider is AccountProvider.Claude or AccountProvider.Antigravity
                     ? Metadata(row.Profile.Note, "plan")
                     : row.Usage?.PlanType ?? "");
-                var profileLines = new List<string>
+                var state = row.Profile.Status switch
                 {
-                    $"{(row.Profile.IsActive ? "✓ " : "")}{Clean(row.Profile.DisplayName)}{(plan.Length == 0 ? "" : " · " + plan)}"
+                    AccountStatus.MissingCredentials => english ? "🔑 token not added" : "🔑 токен не добавлен",
+                    AccountStatus.ReauthRequired => english ? "🔐 sign-in required" : "🔐 требуется вход",
+                    AccountStatus.RateLimited => english ? "⛔ rate limit reached" : "⛔ лимит исчерпан",
+                    AccountStatus.Paused => english ? "⏸ paused" : "⏸ приостановлен",
+                    _ => ""
                 };
-
-                if (row.Profile.Status == AccountStatus.MissingCredentials)
+                var quotas = new List<StatusQuota>();
+                // An account that cannot be refreshed shows its state, never cached (often 0%) numbers.
+                if (state.Length == 0)
                 {
-                    profileLines.Add("  " + (english ? "token not added" : "токен не добавлен"));
-                }
-                else if (row.Profile.Status == AccountStatus.ReauthRequired)
-                {
-                    profileLines.Add("  " + (english ? "sign-in required" : "требуется вход"));
-                }
-                else if (row.Profile.Status == AccountStatus.RateLimited)
-                {
-                    profileLines.Add("  " + (english ? "rate limit reached" : "лимит исчерпан"));
-                }
-                else if (row.Profile.Status == AccountStatus.Paused)
-                {
-                    profileLines.Add("  " + (english ? "paused" : "приостановлен"));
-                }
-                else if (row.Usage?.Windows.Count > 0)
-                {
-                    var sortedWindows = row.Usage.Windows
-                        .OrderBy(GetFamilyOrder)
-                        .ThenBy(x => x.WindowSeconds ?? double.MaxValue);
-
-                    int visibleCount = 0;
-                    foreach (var window in sortedWindows)
+                    if (row.Usage?.Windows.Count > 0)
                     {
-                        if (row.Profile.Provider == AccountProvider.Antigravity)
+                        foreach (var window in row.Usage.Windows.OrderBy(GetFamilyOrder).ThenBy(x => x.WindowSeconds ?? double.MaxValue))
                         {
-                            var isGemini = window.Kind.Contains("gemini", StringComparison.OrdinalIgnoreCase);
-                            var isClaude = window.Kind.Contains("claude", StringComparison.OrdinalIgnoreCase) || window.Kind.Contains("gpt", StringComparison.OrdinalIgnoreCase);
-                            if (isGemini && !settings.TrayAntigravityShowGemini) continue;
-                            if (isClaude && !settings.TrayAntigravityShowClaude) continue;
+                            if (row.Profile.Provider == AccountProvider.Antigravity)
+                            {
+                                var isGemini = window.Kind.Contains("gemini", StringComparison.OrdinalIgnoreCase);
+                                var isClaude = window.Kind.Contains("claude", StringComparison.OrdinalIgnoreCase) || window.Kind.Contains("gpt", StringComparison.OrdinalIgnoreCase);
+                                if (isGemini && !settings.TrayAntigravityShowGemini) continue;
+                                if (isClaude && !settings.TrayAntigravityShowClaude) continue;
+                            }
+                            quotas.Add(new StatusQuota(WindowLabel(window, english), window.PercentLeft, FormatRelative(window.ResetAt, english)));
                         }
-
-                        visibleCount++;
-                        var percent = window.PercentLeft is null ? "—" : $"{window.PercentLeft:0}%";
-                        profileLines.Add($"  {percent} — {WindowLabel(window, english)} · {(english ? "reset" : "сброс")} {FormatRelative(window.ResetAt, english)}");
+                        // Every visible window was filtered out by the tray settings: skip the account.
+                        if (quotas.Count == 0 && row.Profile.Provider == AccountProvider.Antigravity) continue;
                     }
-
-                    if (visibleCount == 0 && row.Profile.Provider == AccountProvider.Antigravity)
+                    else
                     {
-                        continue;
+                        state = english ? "usage unavailable" : "лимиты недоступны";
                     }
                 }
-                else
-                {
-                    profileLines.Add("  " + (english ? "usage unavailable" : "лимиты недоступны"));
-                }
-
-                providerLines.AddRange(profileLines);
+                accounts.Add(new StatusAccount(Clean(row.Profile.DisplayName), plan, row.Profile.IsActive, state, quotas));
             }
 
+            var liveWarning = "";
             if (liveSessionDetector is not null)
             {
                 try
                 {
-                    var live = await liveSessionDetector.DetectAsync(provider, fetchUsage: true, cancellationToken);
+                    var live = await liveSessionDetector.DetectAsync(provider, fetchUsage: false, cancellationToken);
                     if (live is not null && live.IsMismatch)
                     {
-                        var liveEmailOrName = !string.IsNullOrWhiteSpace(live.Email) ? live.Email : live.DisplayName;
-                        var planStr = !string.IsNullOrWhiteSpace(live.PlanType) ? $" · {FriendlyPlan(live.PlanType)}" : "";
-                        providerLines.Add($"  ⚠ {(english ? "Active on PC" : "На ПК авторизован")}: {Clean(liveEmailOrName)}{planStr} [{(english ? "different account" : "другой аккаунт")}]");
-                        if (live.Usage?.Windows.Count > 0)
-                        {
-                            foreach (var window in live.Usage.Windows.OrderBy(GetFamilyOrder).ThenBy(x => x.WindowSeconds ?? double.MaxValue))
-                            {
-                                var percent = window.PercentLeft is null ? "—" : $"{window.PercentLeft:0}%";
-                                providerLines.Add($"    {percent} — {WindowLabel(window, english)} · {(english ? "reset" : "сброс")} {FormatRelative(window.ResetAt, english)}");
-                            }
-                        }
+                        var who = Clean(live.MatchedProfile?.DisplayName
+                            ?? (!string.IsNullOrWhiteSpace(live.Email) ? IdentityMasker.MaskEmail(live.Email) : live.DisplayName));
+                        liveWarning = live.MatchedProfile is not null
+                            ? (english ? $"On this PC another saved account is signed in: {who}" : $"На ПК сейчас активен другой сохранённый аккаунт: {who}")
+                            : (english ? $"On this PC you are signed in as {who} — this account is not saved" : $"На ПК выполнен вход как {who} — этот аккаунт не сохранён");
                     }
                 }
                 catch { }
             }
 
-            if (providerLines.Count > 0)
-            {
-                lines.Add("");
-                lines.Add(provider.ToString());
-                lines.AddRange(providerLines);
-            }
+            if (accounts.Count > 0 || liveWarning.Length > 0)
+                sections.Add(new StatusSection(provider, ProviderDisplay.Name(provider), accounts, liveWarning));
         }
-        return string.Join("\n", lines);
+        return new StatusReport(english ? "Agent Switcher status" : "Статус Agent Switcher", sections, english);
     }
 
     private static int GetFamilyOrder(QuotaWindow window)
@@ -812,40 +745,21 @@ public static class NotificationStatusFormatter
         var normalized = resetAt.Value.RoundToNearestMinute();
         var remaining = normalized - DateTimeOffset.UtcNow;
         if (remaining <= TimeSpan.Zero) return english ? "now" : "сейчас";
-        if (remaining.TotalDays >= 1)
-            return english ? $"{(int)remaining.TotalDays}d {remaining.Hours}h" : $"{(int)remaining.TotalDays}д {remaining.Hours}ч";
-        if (remaining.TotalHours >= 1)
-            return english ? $"{(int)remaining.TotalHours}h {remaining.Minutes}m" : $"{(int)remaining.TotalHours}ч {remaining.Minutes}м";
-        return english ? $"{Math.Max(1, remaining.Minutes)}m" : $"{Math.Max(1, remaining.Minutes)}м";
+        return NotificationMessageFormatter.FormatSpan(remaining, english);
     }
 
     private static string WindowLabel(QuotaWindow window, bool english)
     {
-        if (window.Kind.StartsWith("gemini", StringComparison.OrdinalIgnoreCase))
-        {
-            if (window.WindowSeconds is <= 86400 and > 0 || window.Kind.Contains("5h", StringComparison.OrdinalIgnoreCase) || window.Kind.Contains("five", StringComparison.OrdinalIgnoreCase))
-                return english ? "Gemini 5h" : "Gemini 5ч";
-            return english ? "Gemini 7d" : "Gemini 7д";
-        }
-        if (window.Kind.StartsWith("claude", StringComparison.OrdinalIgnoreCase) || window.Kind.StartsWith("claude_gpt", StringComparison.OrdinalIgnoreCase))
-        {
-            if (window.WindowSeconds is <= 86400 and > 0 || window.Kind.Contains("5h", StringComparison.OrdinalIgnoreCase) || window.Kind.Contains("five", StringComparison.OrdinalIgnoreCase))
-                return english ? "Claude 5h" : "Claude 5ч";
-            return english ? "Claude 7d" : "Claude 7д";
-        }
+        var label = NotificationMessageFormatter.WindowLabel(window.Kind, english);
+        if (!string.Equals(label, window.Kind.Trim(), StringComparison.Ordinal)) return label;
+        // Unknown kind name: fall back to the window length.
         if (window.WindowSeconds is > 0)
         {
             if (window.WindowSeconds <= 86400)
                 return $"{Math.Max(1, Math.Round(window.WindowSeconds.Value / 3600)):0}{(english ? "h" : "ч")}";
             return $"{Math.Max(1, Math.Round(window.WindowSeconds.Value / 86400)):0}{(english ? "d" : "д")}";
         }
-        return window.Kind.ToLowerInvariant() switch
-        {
-            "five_hour" or "5h" => english ? "5h" : "5ч",
-            "seven_day" or "weekly" or "7d" => english ? "7d" : "7д",
-            "monthly" or "30d" => english ? "30d" : "30д",
-            _ => english ? "limit" : "лимит"
-        };
+        return english ? "Limit" : "Лимит";
     }
 
     private static string Metadata(string note, string key) => note.Split(';', StringSplitOptions.RemoveEmptyEntries)
@@ -856,6 +770,5 @@ public static class NotificationStatusFormatter
         "enterprise" => "Enterprise", "free" => "Free",
         var plan => string.IsNullOrWhiteSpace(plan) ? "" : char.ToUpperInvariant(plan[0]) + plan[1..]
     };
-    private static string Clean(string value) => value.Replace("@everyone", "everyone", StringComparison.OrdinalIgnoreCase)
-        .Replace("@here", "here", StringComparison.OrdinalIgnoreCase).Replace('\r', ' ').Replace('\n', ' ').Trim();
+    private static string Clean(string value) => NotificationMessageFormatter.Clean(value);
 }

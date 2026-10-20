@@ -1,192 +1,80 @@
 # Agent Switcher
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?logo=windows)](https://www.microsoft.com/windows)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Language](https://img.shields.io/badge/Language-English%20%7C%20Русский-green)](#localization)
+A Windows tray app for juggling several accounts in AI coding tools — OpenAI Codex, Claude (Code and Desktop) and Google Antigravity IDE. It saves each account's session, switches between them in one click, shows how much of the 5-hour and weekly limits is left, and can switch to another account by itself when the current one runs out.
 
-**Agent Switcher** is a Windows desktop and system tray utility for saving and switching between accounts, monitoring quota limits, and executing automated failover across AI coding tools: **OpenAI Codex**, **Anthropic Claude** (Code & Desktop), **Google Antigravity**, and **Custom API Gateways**.
+Everything stays on your machine. Sessions are encrypted with Windows DPAPI; there is no server and no telemetry.
 
-All credentials and sessions remain strictly on your local machine, encrypted with Windows DPAPI. Agent Switcher operates with zero telemetry and requires no central server or cloud backend.
+Russian and English UI.
 
----
+## What it does
 
-## Supported Capabilities
+- **Accounts.** Save the session you're signed in with, add more, switch from the window or the tray. Before switching, the current account's latest tokens are saved, and the tool (Codex, Claude, the IDE) is closed so it can't write old tokens back.
+- **Limits.** 5-hour and weekly usage for every saved account, with reset times and a rough "how long will this last" estimate based on how fast you've been burning through it.
+- **Auto-Failover.** When the active account hits 0% on the 5-hour window, it counts down for 10 seconds and switches to the account with the most quota left. Paused, excluded and free-tier accounts are never picked.
+- **Resets.** Tells a regular reset apart from an early one, so you notice when a provider hands out a free reset. For Codex it also shows saved ("banked") resets and lets you redeem them from the account card.
+- **Notifications.** Telegram and/or Discord for low or empty quota, sign-in problems, Auto-Failover and resets, plus an optional periodic status report. Quiet hours supported. Reset pop-ups also work locally, without any messenger.
+- **Per-provider tracking.** Don't use Claude? Turn it off in Settings → General and the app stops touching it entirely.
+- **API gateways.** Point Codex/Claude at an OpenAI- or Anthropic-compatible proxy and track its balance.
+- **Export.** Move accounts between machines with an encrypted `.agpack` file (AES-256-GCM, password-based). Usage history and the activity log can be exported to CSV/JSON.
 
-| Feature / Capability | OpenAI Codex | Anthropic Claude (Code & Desktop) | Google Antigravity |
-| :--- | :---: | :---: | :---: |
-| **Profile & Session Management** | Supported | Supported | Supported |
-| **Live Session Reconciliation** | Supported | Supported | Supported |
-| **Safe Account Switching** | Supported | Supported | Supported |
-| **Quota & Limit Monitoring** | Supported (5h & weekly) | Supported (5h & weekly) | Supported (IDE language server) |
-| **Auto-Failover** | Supported (0% 5h threshold) | Supported (0% 5h threshold) | Supported (0% 5h threshold) |
-| **Active Work Forecasting** | Supported | Supported | Supported (Gemini 7d canonical) |
-| **Conversation Continuation** | Experimental (CLI resume) | Experimental (CLI resume) | Unsupported |
-| **API Gateways & Proxies** | Supported (OpenAI format) | Supported (Anthropic format) | Supported |
-| **System Tray Quick Switch** | Supported | Supported | Supported |
+| | Codex | Claude | Antigravity IDE |
+| --- | :---: | :---: | :---: |
+| Save / switch accounts | ✓ | ✓ | ✓ |
+| Usage limits | 5h + weekly | 5h + weekly | while the IDE is running |
+| Auto-Failover | ✓ | ✓ | ✓ |
+| Saved resets | ✓ | — | — |
+| Resume conversation after failover | experimental | experimental | — |
 
----
+## Install
 
-## Core Features
+Grab `AgentSwitcher.exe` from [Releases](https://github.com/smilekritik/ai_switcher/releases) and run it. Release builds are self-contained, so no .NET install is needed. Windows 10 (19041+) or 11, x64.
 
-### Session Management & Safe Switching
-- **Live Session Reconciliation**: Automatically detects when you sign in or sign out externally, preventing phantom session captures or desynchronized UI states.
-- **Safety Interlock**: Re-saves and validates current active credentials before switching to prevent accidental session loss.
-- **Empty / Logged-Out Rejection**: Refuses to capture corrupted or logged-out token stores.
-- **Free Account Policy**: Free tier accounts can be saved and switched manually at any time, but are never selected as automatic recommendation or Auto-Failover targets.
-- **Local Protection**: All session tokens and API keys are encrypted at rest using Windows DPAPI (`CurrentUser` scope) and stored in a protected local vault.
+Then sign in to Codex / Claude / Antigravity as usual and click **Add account** — the current session is saved. To add another account, click **Add account** again; the app saves the current one first and opens the sign-in.
 
-### Auto-Failover
-- Automatically triggers a switch when the active account's primary 5-hour blocking quota reaches **0%** (or encounters persistent rate limits).
-- **10-Second Interactive Countdown**: Displays a countdown banner showing the target account and selection rationale.
-- **User Controls**:
-  - `Switch now`: Immediately bypasses the remaining delay and switches accounts.
-  - `Cancel`: Aborts the automatic switch and suppresses failover on that account for 15 minutes.
-- **Manual Action Interlock**: Executing a manual account switch immediately cancels any pending failover countdown.
-- **Exclusion Filters**: Paused accounts, accounts explicitly excluded from Auto-Failover, Free tier accounts, and accounts lacking verified vault credentials are automatically bypassed.
+## Where things are stored
 
-### Quota Monitoring & Analytics
-- **Dual-Horizon Tracking**: Monitors short-term blocking quotas (5h) alongside canonical replenishment quotas (7d / weekly / monthly).
-- **Active Work Remaining Forecast**: Calculates projected work time before quota exhaustion based on active consumption bursts. Displays honest confidence ratings (`High`, `Medium`, `Low`, or `Not enough data`).
-- **Interactive Time-Series Charts**: Multi-window filtering, hover tooltips with snapshot details, and timeline event markers for switches (`⇄`), failovers (`⚡`), quota exhaustion (`⚠`), and plan updates (`★`).
+`%LOCALAPPDATA%\AgentSwitcher\`
 
-### Encrypted Portability Packages (`.agpack`)
-- **Portability Scope**: Export one account, selected accounts, or all accounts across providers.
-- **Optional API Gateways**: Securely include custom API gateway definitions and proxy keys.
-- **Data Isolation**: `.agpack` packages contain only account profiles, portable credentials, and optional API gateways. Quota telemetry history, activity logs, notification secrets, and UI settings are never included.
-- **Encryption Standard**: AES-256-GCM authenticated encryption with PBKDF2-HMAC-SHA256 key derivation (600,000 iterations). Package headers contain zero user identity metadata.
-- **Safe Import**: Importing a package populates the local profile database and vault only; it never overwrites live provider files on disk until an explicit switch is performed.
+- `app.db` — accounts and settings
+- `usage.db` — usage history and activity log
+- `vault\` — encrypted sessions and keys
+- `backups\` — encrypted snapshots taken before each switch
+- `*.log` — crash logs, if something went wrong
 
-### Notifications
-- **Event Alerts**: Instant notifications via Telegram or Discord for quota exhaustion (0%), warning thresholds, quota recovery, and re-authentication requirements.
-- **Quiet Hours**: Define daily quiet hours with an optional override for critical failover alerts.
-- **Periodic Summaries**: Automated status summaries dispatched at configurable intervals (every 1h, 2h, 4h, 6h, 12h, or 24h).
-- **Vaulted Secrets**: Bot tokens and webhook URLs are stored encrypted via DPAPI.
+Back up this folder (or export an `.agpack`) before reinstalling Windows. DPAPI data can only be decrypted by the same Windows user.
 
-### Data & History Export
-- **Quota History CSV**: Timestamped quota measurement points.
-- **Activity Log CSV**: Audit trail of manual switches, Auto-Failover events, plan changes, and errors.
-- **Complete JSON Export**: Full structural export for custom data analysis.
+## Command line
 
-### Custom API Gateways
-- Configure custom OpenAI- and Anthropic-compatible reverse proxies and corporate gateways with custom base URLs, headers, and target tools.
-
----
-
-## How Account Switching Works
+`as.exe` ships alongside the app:
 
 ```
-[Agent Switcher UI / Tray]
-         │
-         ▼
-[Live Session Check] ────────► (Valid Session Active?)
-         │                              │ Yes
-         │                              ▼
-         ├────────────────────► [Preserve Active Session into Vault]
-         │
-         ▼
-[Switch Execution]
-   • Decrypt target credentials from DPAPI vault
-   • Write target session to provider store (~/.codex, Claude state, Antigravity state)
-   • Update local database status
-         │
-         ▼
-[Switch Verification] ───────► (Confirm Session Live) ──► Complete
+as status
+as list --provider Claude --json
+as switch "Work"
+as refresh
 ```
 
-1. **Session Preservation**: Before writing any new tokens to disk, Agent Switcher inspects the active provider session and saves the latest state into your local encrypted vault.
-2. **Write**: The selected target account credentials are decrypted from DPAPI storage and written into the tool's live session storage.
-3. **Verification**: The session is verified to ensure the provider recognizes the credentials before marking the account active in the UI.
+There's also a small VS Code / Cursor extension in [`extensions/vscode-agentswitcher`](extensions/vscode-agentswitcher) that shows the active account and quota in the status bar.
 
----
+## Building
 
-## Installation & First Run
-
-### System Requirements
-- **Operating System**: Windows 10 (Build 19041+) or Windows 11 (x64)
-- **Runtime**: [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (if using the framework-dependent build; self-contained releases include the runtime)
-
-### Running Agent Switcher
-1. Download the latest release binary from the **Releases** page.
-2. Launch `AgentSwitcher.exe`.
-3. Agent Switcher will appear in your system tray and open the main window.
-4. Click **Add Account** to capture your currently active sign-in session for Codex, Claude, or Antigravity.
-
----
-
-## Local Data Storage & Paths
-
-All application data is stored in your local Windows user profile:
-
-| Component | Path | Description |
-| :--- | :--- | :--- |
-| **Main Database** | `%LOCALAPPDATA%\AgentSwitcher\app.db` | SQLite database storing accounts, display names, preferences, and API gateway profiles. |
-| **Telemetry Database** | `%LOCALAPPDATA%\AgentSwitcher\usage.db` | SQLite database storing quota measurement points and activity switch logs. |
-| **Credential Vault** | `%LOCALAPPDATA%\AgentSwitcher\vault\` | DPAPI-encrypted credential and session files (`.dpapi`). |
-| **Rollback Backups** | `%LOCALAPPDATA%\AgentSwitcher\backups\` | Encrypted rollback snapshots created during account switches. |
-| **Logs** | `%LOCALAPPDATA%\AgentSwitcher\logs\` | Local diagnostic logs. |
-
----
-
-## Building from Source
-
-### Prerequisites
-- Windows 10 or 11 (x64)
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-
-### Commands
+Needs Windows and the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
 
 ```powershell
-# Clone the repository
-git clone https://github.com/your-username/AgentSwitcher.git
-cd AgentSwitcher
-
-# Run tests
-dotnet test tests/AgentSwitcher.Tests/AgentSwitcher.Tests.csproj -c Release
-
-# Publish self-contained single-file executable
-dotnet publish src/AgentSwitcher.App/AgentSwitcher.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/
+git clone https://github.com/smilekritik/ai_switcher.git
+cd ai_switcher
+dotnet test
+.\Build-App.ps1 -NoPause          # single-file build in publish\agent-switcher
+.\scripts\package-release.ps1 -Version 1.0.0   # release zip
 ```
 
-You can also use the PowerShell build script:
-```powershell
-.\Build-App.ps1 -NoPause
-```
+## Known limitations
 
----
-
-## Known Limitations
-
-- **Windows Only**: Built natively for Windows utilizing WPF, WinForms NotifyIcon interop, and Windows DPAPI.
-- **Antigravity Live Monitoring**: Live quota retrieval for Google Antigravity requires the local Antigravity IDE to be running (queries the local language server process). When the IDE is closed, the latest cached snapshot with timestamp is displayed.
-- **Conversation Continuation**: CLI continuation is experimental for Codex and Claude CLI, and unsupported for Antigravity.
-- **Free Accounts**: Free tier accounts are excluded from automatic recommendations and Auto-Failover targets.
-- **Burn-Rate Forecasting**: Requires recorded active consumption intervals; newly added accounts display `Not enough data` until sufficient evidence is gathered.
-
----
-
-## Localization
-
-Agent Switcher includes English and Russian localization. Switch languages anytime in **Settings → General → Language** (Настройки → Общие → Язык интерфейса).
-
----
-
-## Security & Privacy
-
-1. **Local-Only Operation**: All data remains on your machine. There is no telemetry or external project server.
-2. **DPAPI Encryption**: All tokens, session cookies, and API keys are encrypted at rest using Windows DPAPI (`CurrentUser` scope).
-3. **Encrypted Portability**: Exported `.agpack` packages use AES-256-GCM authenticated encryption with PBKDF2-HMAC-SHA256 (600,000 iterations).
-4. **Direct Communication**: Network calls occur solely between your local machine and official provider endpoints (OpenAI, Anthropic, Google) for quota verification, and user-configured notification endpoints (Telegram, Discord).
-
-For vulnerability reporting or security policy details, see [SECURITY.md](SECURITY.md).
-
----
-
-## Contributing
-
-Contributions and bug reports are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
-
----
+- Windows only (WPF, DPAPI).
+- Antigravity limits are read from the IDE's local language server, so they only update while the IDE is open; otherwise the last known values are shown.
+- The usage endpoints for Codex and Claude aren't public APIs and may change.
+- One account signed in on two machines at once will eventually log one of them out — providers rotate refresh tokens. Keep each account active in one place.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+[MIT](LICENSE)

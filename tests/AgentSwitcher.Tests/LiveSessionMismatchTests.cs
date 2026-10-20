@@ -526,19 +526,19 @@ public sealed class LiveSessionMismatchTests : IDisposable
     [Theory]
     [InlineData(AccountProvider.Codex, "English", "No Codex accounts saved yet", "Sign in to a Codex account and save the session to switch back to it later.")]
     [InlineData(AccountProvider.Claude, "English", "No Claude accounts saved yet", "Sign in to a Claude account and save the session to switch back to it later.")]
-    [InlineData(AccountProvider.Antigravity, "English", "No Antigravity accounts saved yet", "Sign in to an Antigravity account and save the session to switch back to it later.")]
+    [InlineData(AccountProvider.Antigravity, "English", "No Antigravity IDE accounts saved yet", "Sign in to an Antigravity IDE account and save the session to switch back to it later.")]
     [InlineData(AccountProvider.Codex, "Russian", "Сохранённых аккаунтов Codex пока нет", "Войдите в аккаунт Codex и сохраните сессию, чтобы переключаться на неё позже.")]
     [InlineData(AccountProvider.Claude, "Russian", "Сохранённых аккаунтов Claude пока нет", "Войдите в аккаунт Claude и сохраните сессию, чтобы переключаться на неё позже.")]
-    [InlineData(AccountProvider.Antigravity, "Russian", "Сохранённых аккаунтов Antigravity пока нет", "Войдите в аккаунт Antigravity и сохраните сессию, чтобы переключаться на неё позже.")]
+    [InlineData(AccountProvider.Antigravity, "Russian", "Сохранённых аккаунтов Antigravity IDE пока нет", "Войдите в аккаунт Antigravity IDE и сохраните сессию, чтобы переключаться на неё позже.")]
     public void EmptyState_StateA_NoProfilesNoLiveSession_ProducesProviderSpecificCopy(
         AccountProvider provider, string language, string expectedTitle, string expectedHelp)
     {
         L10n.Apply(language);
-        var title = L10n.Format("NoAccountsProvider", provider);
+        var title = L10n.Format("NoAccountsProvider", ProviderDisplay.Name(provider));
 
         var providerArg = L10n.IsEnglish
-            ? (provider == AccountProvider.Antigravity ? "an Antigravity" : $"a {provider}")
-            : provider.ToString();
+            ? (provider == AccountProvider.Antigravity ? "an Antigravity IDE" : $"a {ProviderDisplay.Name(provider)}")
+            : ProviderDisplay.Name(provider);
         var help = L10n.Format("NoAccountsHelpProvider", providerArg);
 
         Assert.Equal(expectedTitle, title);

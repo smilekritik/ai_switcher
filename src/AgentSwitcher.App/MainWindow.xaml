@@ -120,6 +120,14 @@
                                 </StackPanel>
                             </DockPanel>
                         </Border>
+
+                        <!-- Codex saved resets that can be redeemed on demand -->
+                        <Border Background="#221834" BorderBrush="#4A2E73" BorderThickness="1" CornerRadius="6" Padding="12,7" Margin="0,8,16,0" VerticalAlignment="Center" HorizontalAlignment="Stretch" Visibility="{Binding HasResetCredits, Converter={StaticResource BoolToVisibility}}">
+                            <DockPanel LastChildFill="True">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Height="28" Padding="12,0" Margin="12,0,0,0" VerticalAlignment="Center" Content="{Binding RedeemResetText}" Click="RedeemResetCredit_Click" ToolTip="{Binding RedeemResetTooltip}" AutomationProperties.Name="{Binding RedeemResetText}"/>
+                                <TextBlock Text="{Binding ResetCreditsText}" Foreground="#C084FC" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap" ToolTip="{Binding RedeemResetTooltip}"/>
+                            </DockPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- Actions Column -->
@@ -593,7 +601,7 @@
                                             <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
                                                 <Path Fill="#4285F4" Stretch="Uniform" Data="M12,2L14.4,9.6L22,12L14.4,14.4L12,22L9.6,14.4L2,12L9.6,9.6L12,2Z"/>
                                             </Viewbox>
-                                            <TextBlock Text="Antigravity" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Antigravity IDE" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </RadioButton>
                                 </StackPanel>
@@ -1046,6 +1054,14 @@
                         </StackPanel></Border>
 
                         <Border Style="{StaticResource SettingsSection}"><StackPanel>
+                            <TextBlock Text="{Binding TrackingSettingsTitle}" Style="{StaticResource SectionTitle}"/>
+                            <TextBlock Text="{Binding TrackingSettingsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,14"/>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrackCodex}" Click="TrackingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrackCodexText}"><TextBlock Text="{Binding TrackCodexText}" FontWeight="SemiBold"/></CheckBox>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrackClaude}" Click="TrackingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrackClaudeText}"><TextBlock Text="{Binding TrackClaudeText}" FontWeight="SemiBold"/></CheckBox>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrackAntigravity}" Click="TrackingChanged_Click" AutomationProperties.Name="{Binding TrackAntigravityText}"><TextBlock Text="{Binding TrackAntigravityText}" FontWeight="SemiBold"/></CheckBox>
+                        </StackPanel></Border>
+
+                        <Border Style="{StaticResource SettingsSection}"><StackPanel>
                             <TextBlock Text="{Binding TraySettingsText}" Style="{StaticResource SectionTitle}"/>
                             <TextBlock Text="{Binding TraySettingsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,14"/>
                             <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrayShowCodex}" Click="SettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrayCodexText}"><TextBlock Text="{Binding TrayCodexText}" FontWeight="SemiBold"/></CheckBox>
@@ -1178,7 +1194,7 @@
                                         </CheckBox>
                                         <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding ContinueConversationAntigravity}" IsEnabled="False" Margin="0,0,16,6">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="Antigravity" FontWeight="Medium" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Antigravity IDE" FontWeight="Medium" VerticalAlignment="Center"/>
                                                 <TextBlock Text="{Binding AntigravityContinuationStatusText}" Style="{StaticResource Caption}" Margin="6,0,0,0" Foreground="{DynamicResource SecondaryTextBrush}"/>
                                             </StackPanel>
                                         </CheckBox>
@@ -1195,6 +1211,17 @@
                     <ScrollViewer DataContext="{Binding Notifications}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Padding="0,20,10,0">
                         <StackPanel MaxWidth="760" HorizontalAlignment="Stretch">
                             <TextBlock Text="{Binding NotificationsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+                            <!-- Desktop (tray) notifications about limit resets -->
+                            <Border Style="{StaticResource SettingsSection}" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding DesktopNotificationsTitle}" Style="{StaticResource SectionTitle}"/>
+                                    <TextBlock Text="{Binding DesktopNotificationsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,14"/>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyUnscheduledReset}" Click="SettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding DesktopNotifyUnscheduledResetText}"><TextBlock Text="{Binding DesktopNotifyUnscheduledResetText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyResetCredit}" Click="SettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding DesktopNotifyResetCreditText}"><TextBlock Text="{Binding DesktopNotifyResetCreditText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyScheduledReset}" Click="SettingChanged_Click" AutomationProperties.Name="{Binding DesktopNotifyScheduledResetText}"><TextBlock Text="{Binding DesktopNotifyScheduledResetText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                </StackPanel>
+                            </Border>
 
                             <!-- Quiet Hours Section -->
                             <Border Style="{StaticResource SettingsSection}" Margin="0,0,0,16" DataContext="{Binding DataContext.Automation, RelativeSource={RelativeSource AncestorType=Window}}">
@@ -1245,36 +1272,41 @@
                                     <Border Style="{StaticResource SettingsSection}" Margin="0,16,0,0">
                                         <StackPanel>
                                             <DockPanel>
-                                                <TextBlock Text="Telegram" Style="{StaticResource SectionTitle}" DockPanel.Dock="Left"/>
-                                                <TextBlock Text="{Binding TelegramHealthText}" Foreground="{DynamicResource SecondaryTextBrush}" FontWeight="SemiBold" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                <Border DockPanel.Dock="Right" BorderBrush="{Binding TelegramHealthColor}" BorderThickness="1" CornerRadius="10" Padding="10,3" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding TelegramHealthText}" Foreground="{Binding TelegramHealthColor}" FontWeight="SemiBold" FontSize="11"/>
+                                                </Border>
+                                                <TextBlock Text="Telegram" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                                             </DockPanel>
-                                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TelegramEnabled}" Click="TelegramSettingChanged_Click" Margin="0,14,0,0"><TextBlock Text="{Binding EnableNotificationsText}" FontWeight="SemiBold"/></CheckBox>
-                                            <StackPanel Visibility="{Binding TelegramEnabled, Converter={StaticResource BoolToVisibility}}" Margin="0,14,0,0">
-                                                <Grid>
+                                            <TextBlock Text="{Binding TelegramSetupHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0"/>
+                                                <Grid Margin="0,16,0,0">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="14"/>
+                                                        <ColumnDefinition Width="20"/>
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel>
                                                         <TextBlock Text="{Binding TelegramBotTokenText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,6"/>
-                                                        <TextBox x:Name="TelegramTokenBox" AutomationProperties.Name="{Binding TelegramBotTokenText}"/>
+                                                        <PasswordBox x:Name="TelegramTokenBox" AutomationProperties.Name="{Binding TelegramBotTokenText}"/>
                                                         <TextBlock Text="{Binding TelegramTokenState}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
                                                         <TextBlock Text="{Binding TelegramChatIdText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,14,0,6"/>
                                                         <TextBox Text="{Binding TelegramChatId, UpdateSourceTrigger=PropertyChanged}" LostFocus="TelegramDestinationChanged_Click" AutomationProperties.Name="{Binding TelegramChatIdText}"/>
-                                                        <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
-                                                            <Button Style="{StaticResource PrimaryButton}" Content="{Binding TestNotificationText}" Click="TestTelegram_Click"/>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                                                            <Button Style="{StaticResource PrimaryButton}" Content="{Binding TestShortText}" ToolTip="{Binding TestNotificationText}" Click="TestTelegram_Click"/>
                                                             <Button Style="{StaticResource SecondaryButton}" Content="{Binding DeleteSecretText}" Click="DeleteTelegramSecret_Click" Margin="8,0,0,0"/>
                                                         </StackPanel>
                                                         <TextBlock Text="{Binding TelegramNotificationStatus}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="0,10,0,0"/>
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="2">
-                                                        <TextBlock Text="{Binding EventTypesText}" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                                        <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TelegramEnabled}" IsEnabled="{Binding TelegramVerified}" Click="TelegramSettingChanged_Click" AutomationProperties.Name="{Binding EnableNotificationsText}"><TextBlock Text="{Binding EnableNotificationsText}" FontWeight="SemiBold"/></CheckBox>
+                                                        <TextBlock Text="{Binding SendEnabledHint}" Style="{StaticResource Caption}" Margin="28,2,0,0">
+                                                            <TextBlock.Visibility><Binding Path="TelegramVerified" Converter="{StaticResource InverseBoolean}"/></TextBlock.Visibility>
+                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding EventTypesText}" FontWeight="SemiBold" Margin="0,16,0,8"/>
                                                         <ItemsControl ItemsSource="{Binding TelegramEventGroups}">
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate>
-                                                                    <StackPanel Margin="0,0,0,8">
-                                                                        <TextBlock Text="{Binding CategoryName}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,3"/>
+                                                                    <StackPanel Margin="0,0,0,10">
+                                                                        <TextBlock Text="{Binding CategoryName}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4"/>
                                                                         <ItemsControl ItemsSource="{Binding Items}">
                                                                             <ItemsControl.ItemTemplate>
                                                                                 <DataTemplate>
@@ -1286,11 +1318,10 @@
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
-                                                        <TextBlock Text="{Binding StatusIntervalText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,10,0,6"/>
+                                                        <TextBlock Text="{Binding StatusIntervalText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,4,0,6"/>
                                                         <ComboBox ItemsSource="{Binding StatusIntervalOptions}" SelectedItem="{Binding SelectedTelegramStatusInterval}" DisplayMemberPath="Title" SelectionChanged="TelegramStatusInterval_SelectionChanged" AutomationProperties.Name="{Binding StatusIntervalText}"/>
                                                     </StackPanel>
                                                 </Grid>
-                                            </StackPanel>
                                         </StackPanel>
                                     </Border>
                                 </TabItem>
@@ -1307,38 +1338,45 @@
                                     <Border Style="{StaticResource SettingsSection}" Margin="0,16,0,0">
                                         <StackPanel>
                                             <DockPanel>
-                                                <TextBlock Text="Discord" Style="{StaticResource SectionTitle}" DockPanel.Dock="Left"/>
-                                                <TextBlock Text="{Binding DiscordHealthText}" Foreground="{DynamicResource SecondaryTextBrush}" FontWeight="SemiBold" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                <Border DockPanel.Dock="Right" BorderBrush="{Binding DiscordHealthColor}" BorderThickness="1" CornerRadius="10" Padding="10,3" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DiscordHealthText}" Foreground="{Binding DiscordHealthColor}" FontWeight="SemiBold" FontSize="11"/>
+                                                </Border>
+                                                <TextBlock Text="Discord" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                                             </DockPanel>
-                                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DiscordEnabled}" Click="DiscordSettingChanged_Click" Margin="0,14,0,0"><TextBlock Text="{Binding EnableNotificationsText}" FontWeight="SemiBold"/></CheckBox>
-                                            <StackPanel Visibility="{Binding DiscordEnabled, Converter={StaticResource BoolToVisibility}}" Margin="0,14,0,0">
-                                                <Grid>
+                                            <TextBlock Text="{Binding DiscordSetupHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0"/>
+                                                <Grid Margin="0,16,0,0">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="14"/>
+                                                        <ColumnDefinition Width="20"/>
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel>
                                                         <TextBlock Text="{Binding NotificationModeText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,6"/>
                                                         <ComboBox ItemsSource="{Binding DiscordModeOptions}" SelectedItem="{Binding SelectedDiscordMode}" DisplayMemberPath="Title" SelectionChanged="DiscordMode_SelectionChanged" AutomationProperties.Name="{Binding NotificationModeText}"/>
-                                                        <TextBlock Text="{Binding DiscordChannelIdText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,14,0,6"/>
-                                                        <TextBox Text="{Binding DiscordChannelId, UpdateSourceTrigger=PropertyChanged}" LostFocus="DiscordDestinationChanged_Click" AutomationProperties.Name="{Binding DiscordChannelIdText}"><TextBox.Style><Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}"><Setter Property="IsEnabled" Value="False"/><Style.Triggers><DataTrigger Binding="{Binding DiscordMode}" Value="BotToken"><Setter Property="IsEnabled" Value="True"/></DataTrigger></Style.Triggers></Style></TextBox.Style></TextBox>
-                                                        <TextBlock Text="{Binding SecretInputText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,14,0,6"/>
-                                                        <PasswordBox x:Name="DiscordSecretBox" AutomationProperties.Name="{Binding SecretInputText}"/>
+                                                        <TextBlock Text="{Binding DiscordSecretLabel}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,14,0,6"/>
+                                                        <PasswordBox x:Name="DiscordSecretBox" AutomationProperties.Name="{Binding DiscordSecretLabel}"/>
                                                         <TextBlock Text="{Binding DiscordSecretState}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
-                                                        <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
-                                                            <Button Style="{StaticResource PrimaryButton}" Content="{Binding TestNotificationText}" Click="TestDiscord_Click"/>
+                                                        <StackPanel Visibility="{Binding IsDiscordBotMode, Converter={StaticResource BoolToVisibility}}">
+                                                            <TextBlock Text="{Binding DiscordChannelIdText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,14,0,6"/>
+                                                            <TextBox Text="{Binding DiscordChannelId, UpdateSourceTrigger=PropertyChanged}" LostFocus="DiscordDestinationChanged_Click" AutomationProperties.Name="{Binding DiscordChannelIdText}"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                                                            <Button Style="{StaticResource PrimaryButton}" Content="{Binding TestShortText}" ToolTip="{Binding TestNotificationText}" Click="TestDiscord_Click"/>
                                                             <Button Style="{StaticResource SecondaryButton}" Content="{Binding DeleteSecretText}" Click="DeleteDiscordSecret_Click" Margin="8,0,0,0"/>
                                                         </StackPanel>
                                                         <TextBlock Text="{Binding DiscordNotificationStatus}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="0,10,0,0"/>
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="2">
-                                                        <TextBlock Text="{Binding EventTypesText}" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                                        <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DiscordEnabled}" IsEnabled="{Binding DiscordVerified}" Click="DiscordSettingChanged_Click" AutomationProperties.Name="{Binding EnableNotificationsText}"><TextBlock Text="{Binding EnableNotificationsText}" FontWeight="SemiBold"/></CheckBox>
+                                                        <TextBlock Text="{Binding SendEnabledHint}" Style="{StaticResource Caption}" Margin="28,2,0,0">
+                                                            <TextBlock.Visibility><Binding Path="DiscordVerified" Converter="{StaticResource InverseBoolean}"/></TextBlock.Visibility>
+                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding EventTypesText}" FontWeight="SemiBold" Margin="0,16,0,8"/>
                                                         <ItemsControl ItemsSource="{Binding DiscordEventGroups}">
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate>
-                                                                    <StackPanel Margin="0,0,0,8">
-                                                                        <TextBlock Text="{Binding CategoryName}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,3"/>
+                                                                    <StackPanel Margin="0,0,0,10">
+                                                                        <TextBlock Text="{Binding CategoryName}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4"/>
                                                                         <ItemsControl ItemsSource="{Binding Items}">
                                                                             <ItemsControl.ItemTemplate>
                                                                                 <DataTemplate>
@@ -1350,11 +1388,10 @@
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
-                                                        <TextBlock Text="{Binding StatusIntervalText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,10,0,6"/>
+                                                        <TextBlock Text="{Binding StatusIntervalText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,4,0,6"/>
                                                         <ComboBox ItemsSource="{Binding StatusIntervalOptions}" SelectedItem="{Binding SelectedDiscordStatusInterval}" DisplayMemberPath="Title" SelectionChanged="DiscordStatusInterval_SelectionChanged" AutomationProperties.Name="{Binding StatusIntervalText}"/>
                                                     </StackPanel>
                                                 </Grid>
-                                            </StackPanel>
                                         </StackPanel>
                                     </Border>
                                 </TabItem>

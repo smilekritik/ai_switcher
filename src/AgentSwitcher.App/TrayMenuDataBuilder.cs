@@ -166,7 +166,7 @@ public static class TrayMenuDataBuilder
 
             if (accountItems.Count > 0)
             {
-                sections.Add(new TraySectionData(provider, provider.ToString(), accountItems));
+                sections.Add(new TraySectionData(provider, ProviderDisplay.Name(provider), accountItems));
             }
         }
 

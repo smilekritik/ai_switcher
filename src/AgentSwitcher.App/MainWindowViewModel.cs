@@ -43,6 +43,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _refreshedSubscribed;
     private bool _shuttingDown;
     private DispatcherTimer? _tickTimer;
+    private volatile bool _windowVisible = true;
+    private volatile bool _reloadPending;
+    private int _backgroundReloadQueued;
 
     public MainWindowViewModel(
         IProfileRepository repository,
@@ -65,7 +68,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ILiveSessionDetector liveSessionDetector,
         AppPaths paths,
         IProfileIdentityService? identityService = null,
-        IAutoFailoverService? autoFailover = null)
+        IAutoFailoverService? autoFailover = null,
+        ICodexResetCreditService? resetCredits = null)
     {
         _repository = repository;
         _usageRefresh = usageRefresh;
@@ -128,7 +132,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             busy => IsBusy = busy,
             () => Automation.CancelAutoFailover(),
             () => Data.ReloadHistoryAsync(),
-            identityService);
+            identityService,
+            resetCredits);
 
         // Wire up cross-feature event subscriptions
         GeneralSettings.ShowFullEmailAddressesChanged += _ => ProviderAccounts.UpdateEmailMasking();
@@ -199,6 +204,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             GeneralSettings.Initialize(settings);
             Data.Initialize();
             Automation.Initialize(settings);
+            Notifications.InitializeDesktop(settings);
             await Notifications.LoadAsync();
 
             _themes.Apply(settings.Theme);
@@ -251,9 +257,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // current immediately instead of after the next interval.
     public void SetWindowVisible(bool visible)
     {
+        _windowVisible = visible;
         if (_shuttingDown || _tickTimer is null) return;
         if (visible)
         {
+            if (_reloadPending)
+            {
+                _reloadPending = false;
+                OnBackgroundRefreshed();
+            }
             if (!_tickTimer.IsEnabled)
             {
                 _tickTimer.Start();
@@ -269,19 +281,39 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void OnBackgroundRefreshed()
     {
         if (_shuttingDown) return;
+        // Background refreshes keep running while the window sits in the tray; rebuilding the
+        // hidden account list each time is wasted work, so defer it until the window is shown.
+        // The tray menu reads its own data when it opens.
+        if (!_windowVisible)
+        {
+            _reloadPending = true;
+            return;
+        }
         try
         {
             var app = System.Windows.Application.Current;
             if (app?.Dispatcher is not null && !app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished)
             {
-                app.Dispatcher.BeginInvoke(async () =>
+                // Several refreshes can land back to back (a full cycle plus per-reset refreshes);
+                // coalesce them into one queued reload instead of rebuilding the list for each.
+                if (Interlocked.Exchange(ref _backgroundReloadQueued, 1) == 1) return;
+                app.Dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
                 {
-                    ProviderAccounts.LastUpdatedText = T("Данные обновлены: ", "Updated: ") + DateTime.Now.ToString("HH:mm");
-                    _ = ProviderAccounts.TryRefreshDueIdentitiesAsync();
-                    await ProviderAccounts.ReloadProfilesAsync();
-                    await ApiConnectionsVm.ReloadOfficialApiUsageAsync(ProviderAccounts.SelectedProvider);
-                    ProviderAccounts.OfficialApiUsageText = ApiConnectionsVm.OfficialApiUsageText;
-                    await Data.ReloadHistoryAsync();
+                    Interlocked.Exchange(ref _backgroundReloadQueued, 0);
+                    try
+                    {
+                        ProviderAccounts.LastUpdatedText = T("Данные обновлены: ", "Updated: ") + DateTime.Now.ToString("HH:mm");
+                        _ = ProviderAccounts.TryRefreshDueIdentitiesAsync();
+                        await ProviderAccounts.ReloadProfilesAsync();
+                        await ApiConnectionsVm.ReloadOfficialApiUsageAsync(ProviderAccounts.SelectedProvider);
+                        ProviderAccounts.OfficialApiUsageText = ApiConnectionsVm.OfficialApiUsageText;
+                        await Data.ReloadHistoryAsync();
+                    }
+                    catch
+                    {
+                        // A failed background reload must not surface as an interface error dialog;
+                        // the next refresh or user action reloads again.
+                    }
                 });
             }
             else
@@ -298,7 +330,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         StatusMessage = T("Обновляем лимиты...", "Refreshing usage...");
         try
         {
-            await _usageRefresh.RefreshAllAsync();
+            // Blocking SQLite/vault/session-file work runs before the first network await.
+            await Task.Run(() => _usageRefresh.RefreshAllAsync());
             await ApiConnectionsVm.RefreshAllGatewaysAsync();
             await ProviderAccounts.TouchLiveProfilesAsync();
             ProviderAccounts.LastUpdatedText = T("Данные обновлены: ", "Updated: ") + DateTime.Now.ToString("HH:mm");
@@ -457,7 +490,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         false,
         Automation.ContinueConversationPrompt,
         _windowWidth,
-        _windowHeight);
+        _windowHeight,
+        GeneralSettings.TrackCodex,
+        GeneralSettings.TrackClaude,
+        GeneralSettings.TrackAntigravity,
+        Notifications.DesktopNotifyScheduledReset,
+        Notifications.DesktopNotifyUnscheduledReset,
+        Notifications.DesktopNotifyResetCredit);
 
     private string T(string ru, string en) => GeneralSettings.SelectedLanguage == "English" ? en : ru;
 

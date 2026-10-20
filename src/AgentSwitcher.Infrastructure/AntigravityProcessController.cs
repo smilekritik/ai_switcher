@@ -13,7 +13,16 @@ public sealed class AntigravityProcessController(AntigravityPaths? paths = null)
 {
     private readonly AntigravityPaths _paths = paths ?? AntigravityPaths.Default;
 
-    public bool IsRunning() => _paths.ProcessNames.Any(name => Process.GetProcessesByName(name).Length > 0);
+    public bool IsRunning()
+    {
+        foreach (var name in _paths.ProcessNames)
+        {
+            var processes = Process.GetProcessesByName(name);
+            foreach (var p in processes) p.Dispose();
+            if (processes.Length > 0) return true;
+        }
+        return false;
+    }
 
     public bool IsOpen()
     {

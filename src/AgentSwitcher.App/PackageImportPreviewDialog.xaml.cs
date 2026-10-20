@@ -14,7 +14,7 @@ public partial class PackageImportPreviewDialog : Window
     {
         private bool _isSelected;
         public PackageProfilePreviewItem Item { get; }
-        public string ProviderText => Item.Profile.Provider.ToString();
+        public string ProviderText => ProviderDisplay.Name(Item.Profile.Provider);
         public string DisplayName => Item.Profile.DisplayName;
         public string MaskedEmail { get; }
         public bool HasEmail => !string.IsNullOrWhiteSpace(Item.Profile.Email);

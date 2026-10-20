@@ -20,6 +20,22 @@ public enum AccountProvider
     Antigravity
 }
 
+// User-facing provider names. Internal identifiers (enum names, settings keys, notification
+// provider tags) stay unchanged so stored data and matching logic keep working.
+public static class ProviderDisplay
+{
+    public static string Name(AccountProvider provider) => provider switch
+    {
+        AccountProvider.Codex => "Codex",
+        AccountProvider.Claude => "Claude",
+        AccountProvider.Antigravity => "Antigravity IDE",
+        _ => provider.ToString()
+    };
+
+    public static string Name(string provider) =>
+        Enum.TryParse<AccountProvider>(provider, true, out var parsed) ? Name(parsed) : provider;
+}
+
 [Flags]
 public enum ApiTarget
 {
@@ -424,13 +440,20 @@ public sealed record UsageSnapshot(
     DateTimeOffset FetchedAt,
     bool Success,
     string Message,
-    string PlanType = "");
+    string PlanType = "",
+    // Saved ("banked") rate-limit resets the provider reports as ready to redeem. Only Codex
+    // exposes this today; null means the provider did not report it.
+    int? ResetCreditsAvailable = null);
 
 public sealed record SessionDescriptor(
     string Fingerprint,
     string AccountId,
     string? SuggestedEmail,
-    byte[] AuthBytes);
+    byte[] AuthBytes,
+    // Codex only: hash of account_id + user id (tells apart members of one workspace) and a
+    // short hash of the user id alone. Null when the tokens carry no user id.
+    string? UserFingerprint = null,
+    string? UserKey = null);
 
 public enum SwitchPhase
 {
@@ -502,7 +525,24 @@ public sealed record AppSettings(
     bool ContinueConversationAntigravity = false,
     string ContinueConversationPrompt = "Continue from where we left off.",
     double WindowWidth = 1120,
-    double WindowHeight = 760);
+    double WindowHeight = 760,
+    bool TrackCodex = true,
+    bool TrackClaude = true,
+    bool TrackAntigravity = true,
+    bool DesktopNotifyScheduledReset = false,
+    bool DesktopNotifyUnscheduledReset = true,
+    bool DesktopNotifyResetCredit = true)
+{
+    // A provider with tracking off is ignored everywhere: no usage refresh, no live-session
+    // detection, no auto-failover, no notifications, and it is hidden from navigation and the tray.
+    public bool IsTracked(AccountProvider provider) => provider switch
+    {
+        AccountProvider.Codex => TrackCodex,
+        AccountProvider.Claude => TrackClaude,
+        AccountProvider.Antigravity => TrackAntigravity,
+        _ => true
+    };
+}
 
 public static class AccountVisualColor
 {
@@ -660,7 +700,13 @@ public enum NotificationEventType
     ApiBudgetRecovered = 1 << 6,
     AccountSwitched = 1 << 7,
     RefreshFailures = 1 << 8,
-    AutoFailover = 1 << 9
+    AutoFailover = 1 << 9,
+    // A quota window refilled at its regular reset time.
+    ScheduledReset = 1 << 10,
+    // A quota window refilled well before its announced reset time (a free reset).
+    UnscheduledReset = 1 << 11,
+    // The provider granted a saved reset that can be redeemed on demand.
+    ResetCreditAvailable = 1 << 12
 }
 
 public sealed record NotificationChannelSettings(
@@ -683,7 +729,9 @@ public sealed record NotificationChannelSettings(
         NotificationEventType.ReauthenticationRequired |
         NotificationEventType.ApiBudgetExhausted |
         NotificationEventType.ApiBudgetRecovered |
-        NotificationEventType.AutoFailover;
+        NotificationEventType.AutoFailover |
+        NotificationEventType.UnscheduledReset |
+        NotificationEventType.ResetCreditAvailable;
 
     public static NotificationChannelSettings Default(NotificationChannelKind channel) =>
         new(channel, false, "", DefaultEvents);
@@ -723,4 +771,5 @@ public sealed record UsageRefreshResult(
     UsageSnapshot? Previous,
     UsageSnapshot? Current,
     AccountStatus PreviousStatus,
-    AccountStatus CurrentStatus);
+    AccountStatus CurrentStatus,
+    int? PreviousResetCredits = null);

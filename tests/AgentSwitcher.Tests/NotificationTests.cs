@@ -87,20 +87,79 @@ public sealed class NotificationTests : IDisposable
         Assert.Contains("/bot123%3Asecret/getMe", handler.Requests[0].Uri);
         Assert.Contains("sendMessage", handler.Requests[1].Uri);
         Assert.Contains("-100123", handler.Requests[1].Body);
-        Assert.Contains("MarkdownV2", handler.Requests[1].Body);
-        Assert.Contains("\"text\":\"*Agent Switcher", handler.Requests[1].Body);
+        using var body = JsonDocument.Parse(handler.Requests[1].Body);
+        Assert.Equal("HTML", body.RootElement.GetProperty("parse_mode").GetString());
+        Assert.Contains("<b>Agent Switcher</b>", body.RootElement.GetProperty("text").GetString());
     }
 
     [Fact]
-    public void TelegramMarkdownV2_PreservesUnicodeAndFormatsTrayHeadings()
+    public void TelegramHtml_StatusReport_RendersSectionsBarsAndEscapesNames()
     {
-        var markdown = TelegramNotificationSender.ToMarkdownV2("Agent Switcher\n\nCodex\n✓ Mulder · Plus\n  90% — 7d · сброс 6д 22ч");
+        var report = new StatusReport("Статус Agent Switcher",
+        [
+            new StatusSection(AccountProvider.Codex, "Codex",
+            [
+                new StatusAccount("Mulder <&>", "Plus", true, "", [new StatusQuota("Неделя", 90, "6д 22ч")]),
+                new StatusAccount("Scully", "", false, "🔐 требуется вход", [])
+            ], "")
+        ], English: false);
 
-        Assert.Contains("*Agent Switcher*", markdown);
-        Assert.Contains("*Codex*", markdown);
-        Assert.Contains("*✓ Mulder* · _Plus_", markdown);
-        Assert.Contains("*90%* — `7d` · сброс _6д 22ч_", markdown);
-        Assert.DoesNotContain("?", markdown);
+        var html = TelegramHtml.Render(report);
+
+        Assert.Contains("<b>Codex</b>", html);
+        Assert.Contains("<b>Mulder &lt;&amp;&gt;</b> · Plus", html);
+        Assert.Contains("<code>▰▰▰▰▰▰▰▰▰▱</code> <b>90%</b> · сброс через 6д 22ч", html);
+        Assert.Contains("<i>🔐 требуется вход</i>", html);
+        Assert.DoesNotContain("Mulder <&>", html);
+    }
+
+    [Fact]
+    public void EventMessage_HasNoDateLine_AndUsesProviderAwareWindowNames()
+    {
+        var profile = Profile();
+        var evt = new NotificationEvent(NotificationEventType.QuotaLow, "k", profile.Id, "Codex", "Work",
+            "weekly", 45, 28, DateTimeOffset.UtcNow.AddDays(2), new DateTimeOffset(2026, 10, 20, 12, 34, 0, TimeSpan.Zero));
+
+        var text = NotificationMessageFormatter.Format(evt, english: false, 4096);
+
+        Assert.Contains("Лимит заканчивается", text);
+        Assert.Contains("Codex · Work", text);
+        Assert.Contains("Неделя: 45% → 28%", text);
+        Assert.DoesNotContain("2026", text);
+        Assert.DoesNotContain("12:34", text);
+    }
+
+    [Fact]
+    public async Task DiscordSender_SendsColoredEmbed_ForEvents()
+    {
+        var handler = new CaptureHandler();
+        var sender = new DiscordNotificationSender(new HttpClient(handler));
+        var settings = NotificationChannelSettings.Default(NotificationChannelKind.Discord) with { DiscordMode = DiscordDeliveryMode.Webhook };
+        var evt = new NotificationEvent(NotificationEventType.QuotaExhausted, "k", Guid.NewGuid(), "Claude", "Main *bold*",
+            "five_hour", 12, 0, DateTimeOffset.UtcNow.AddHours(2), DateTimeOffset.UtcNow);
+
+        Assert.True((await sender.SendAsync(settings, " https://discord.com/api/webhooks/1/token ", evt, english: true)).Success);
+
+        using var json = JsonDocument.Parse(handler.Requests[0].Body);
+        var embed = json.RootElement.GetProperty("embeds")[0];
+        Assert.Equal("⛔ Quota exhausted", embed.GetProperty("title").GetString());
+        Assert.Equal(0xE74C3C, embed.GetProperty("color").GetInt32());
+        Assert.Contains("Main \\*bold\\*", embed.GetProperty("description").GetString());
+        Assert.Equal("5h", embed.GetProperty("fields")[0].GetProperty("name").GetString());
+        Assert.Equal("Agent Switcher", json.RootElement.GetProperty("username").GetString());
+        Assert.Empty(json.RootElement.GetProperty("allowed_mentions").GetProperty("parse").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task DiscordBot_AcceptsTokenWithPrefixAndPaddedChannelId()
+    {
+        var handler = new CaptureHandler();
+        var sender = new DiscordNotificationSender(new HttpClient(handler));
+        var bot = NotificationChannelSettings.Default(NotificationChannelKind.Discord) with { Destination = " 987654 ", DiscordMode = DiscordDeliveryMode.BotToken };
+
+        Assert.True((await sender.TestAsync(bot, "Bot abc.def")).Success);
+        Assert.Equal("Bot abc.def", handler.Requests[0].Authorization);
+        Assert.DoesNotContain("username", handler.Requests[0].Body);
     }
 
     [Fact]
@@ -121,7 +180,7 @@ public sealed class NotificationTests : IDisposable
         Assert.True((await sender.TestAsync(NotificationChannelSettings.Default(NotificationChannelKind.Telegram) with { Destination = "42" }, "123:secret")).Success);
         using var json = JsonDocument.Parse(handler.Requests[1].Body);
         var text = json.RootElement.GetProperty("text").GetString()!;
-        Assert.Contains("sign\\-in required", text);
+        Assert.Contains("sign-in required", text);
         Assert.DoesNotContain("0%", text);
     }
 

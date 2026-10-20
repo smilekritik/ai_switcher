@@ -687,7 +687,13 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
             values.GetValueOrDefault("continue_conversation_antigravity", "false") == "true",
             values.GetValueOrDefault("continue_conversation_prompt", "Continue from where we left off."),
             windowWidth,
-            windowHeight);
+            windowHeight,
+            values.GetValueOrDefault("track_codex", "true") == "true",
+            values.GetValueOrDefault("track_claude", "true") == "true",
+            values.GetValueOrDefault("track_antigravity", "true") == "true",
+            values.GetValueOrDefault("desktop_notify_scheduled_reset", "false") == "true",
+            values.GetValueOrDefault("desktop_notify_unscheduled_reset", "true") == "true",
+            values.GetValueOrDefault("desktop_notify_reset_credit", "true") == "true");
     }
 
     public async Task SaveSettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)
@@ -731,7 +737,13 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
             ("continue_conversation_antigravity", settings.ContinueConversationAntigravity ? "true" : "false"),
             ("continue_conversation_prompt", settings.ContinueConversationPrompt ?? "Continue from where we left off."),
             ("window_width", settings.WindowWidth.ToString(CultureInfo.InvariantCulture)),
-            ("window_height", settings.WindowHeight.ToString(CultureInfo.InvariantCulture))
+            ("window_height", settings.WindowHeight.ToString(CultureInfo.InvariantCulture)),
+            ("track_codex", settings.TrackCodex ? "true" : "false"),
+            ("track_claude", settings.TrackClaude ? "true" : "false"),
+            ("track_antigravity", settings.TrackAntigravity ? "true" : "false"),
+            ("desktop_notify_scheduled_reset", settings.DesktopNotifyScheduledReset ? "true" : "false"),
+            ("desktop_notify_unscheduled_reset", settings.DesktopNotifyUnscheduledReset ? "true" : "false"),
+            ("desktop_notify_reset_credit", settings.DesktopNotifyResetCredit ? "true" : "false")
         })
         { var c = connection.CreateCommand(); c.Transaction = (SqliteTransaction)transaction; c.CommandText = "INSERT INTO settings(key,value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=$v"; Add(c, "$k", key); Add(c, "$v", value ?? ""); await c.ExecuteNonQueryAsync(cancellationToken); }
         await transaction.CommitAsync(cancellationToken);

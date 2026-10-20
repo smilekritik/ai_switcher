@@ -32,6 +32,8 @@ public sealed class HistoryRowViewModel(HistoryEntry entry, bool english)
             "new-login" => english ? "AUTH" : "ВХОД",
             "plan_changed" => english ? "PLAN" : "ПОДПИСКА",
             "conversation_continuation" => english ? "RESUME" : "ПРОДОЛЖЕНИЕ",
+            "free_reset" => english ? "FREE RESET" : "БЕСПЛ. РЕСЕТ",
+            "reset_credit" => english ? "RESET CREDIT" : "РЕСЕТ В ЗАПАСЕ",
             _ => english ? "ACTION" : "ДЕЙСТВИЕ"
         };
 
@@ -41,7 +43,7 @@ public sealed class HistoryRowViewModel(HistoryEntry entry, bool english)
         {
             "switch" or "claude-switch" or "antigravity-switch" or "auto_failover" or "auto-failover" => CreateBrush("#152238"),
             "capture" or "claude-capture" or "antigravity-capture" or "session-saved" => CreateBrush("#122A22"),
-            "plan_changed" or "conversation_continuation" => CreateBrush("#221834"),
+            "plan_changed" or "conversation_continuation" or "free_reset" or "reset_credit" => CreateBrush("#221834"),
             "restore" or "package-export" or "package-import" or "import" or "import_package" or "live-import" or "new-login" or "gateway-applied" => CreateBrush("#2B2215"),
             "delete" => CreateBrush("#2C1518"),
             _ => CreateBrush("#1E242B")
@@ -53,7 +55,7 @@ public sealed class HistoryRowViewModel(HistoryEntry entry, bool english)
         {
             "switch" or "claude-switch" or "antigravity-switch" or "auto_failover" or "auto-failover" => CreateBrush("#26456E"),
             "capture" or "claude-capture" or "antigravity-capture" or "session-saved" => CreateBrush("#1C4D3B"),
-            "plan_changed" or "conversation_continuation" => CreateBrush("#4A2E73"),
+            "plan_changed" or "conversation_continuation" or "free_reset" or "reset_credit" => CreateBrush("#4A2E73"),
             "restore" or "package-export" or "package-import" or "import" or "import_package" or "live-import" or "new-login" or "gateway-applied" => CreateBrush("#5A4320"),
             "delete" => CreateBrush("#66262D"),
             _ => CreateBrush("#323B47")
@@ -65,7 +67,7 @@ public sealed class HistoryRowViewModel(HistoryEntry entry, bool english)
         {
             "switch" or "claude-switch" or "antigravity-switch" or "auto_failover" or "auto-failover" => CreateBrush("#60A5FA"),
             "capture" or "claude-capture" or "antigravity-capture" or "session-saved" => CreateBrush("#34D399"),
-            "plan_changed" or "conversation_continuation" => CreateBrush("#C084FC"),
+            "plan_changed" or "conversation_continuation" or "free_reset" or "reset_credit" => CreateBrush("#C084FC"),
             "restore" or "package-export" or "package-import" or "import" or "import_package" or "live-import" or "new-login" or "gateway-applied" => CreateBrush("#FBBF24"),
             "delete" => CreateBrush("#F87171"),
             _ => CreateBrush("#94A3B8")
@@ -407,12 +409,13 @@ public sealed partial class DataSettingsViewModel : ObservableObject
 
     public async Task ReloadHistoryAsync()
     {
+        var english = L10n.IsEnglish;
+        var rows = await Task.Run(async () => (await _repository.GetHistoryAsync())
+            .Where(IsUserActionHistory)
+            .Select(entry => new HistoryRowViewModel(entry, english))
+            .ToList());
         History.Clear();
-        foreach (var entry in await _repository.GetHistoryAsync())
-        {
-            if (IsUserActionHistory(entry))
-                History.Add(new HistoryRowViewModel(entry, L10n.IsEnglish));
-        }
+        foreach (var row in rows) History.Add(row);
     }
 
     public async Task ClearHistoryAsync()
