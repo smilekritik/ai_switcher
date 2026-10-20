@@ -1454,7 +1454,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            await _viewModel.Notifications.TestNotificationAsync(NotificationChannelKind.Telegram, TelegramTokenBox.Text);
+            await _viewModel.Notifications.TestNotificationAsync(NotificationChannelKind.Telegram, TelegramTokenBox.Password);
             if (_viewModel.Notifications.TelegramHasSecret) TelegramTokenBox.Clear();
         }
         catch (Exception ex)

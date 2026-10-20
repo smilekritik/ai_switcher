@@ -20,6 +20,8 @@ public sealed class NotificationEventGroupViewModel(string categoryName, IEnumer
 
 public sealed record StatusIntervalOptionViewModel(int Hours, string Title) { public override string ToString() => Title; }
 
+public sealed record DiscordModeOptionViewModel(DiscordDeliveryMode Mode, string Title) { public override string ToString() => Title; }
+
 public sealed partial class NotificationsSettingsViewModel : ObservableObject
 {
     private readonly INotificationSettingsRepository _notificationSettings;
@@ -33,7 +35,13 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
     public ObservableCollection<NotificationEventGroupViewModel> TelegramEventGroups { get; } = [];
     public ObservableCollection<NotificationEventGroupViewModel> DiscordEventGroups { get; } = [];
     public ObservableCollection<StatusIntervalOptionViewModel> StatusIntervalOptions { get; } = [];
-    public IReadOnlyList<DiscordDeliveryMode> DiscordModes { get; } = [DiscordDeliveryMode.Webhook, DiscordDeliveryMode.BotToken];
+    public ObservableCollection<DiscordModeOptionViewModel> DiscordModeOptions { get; } = [];
+    [ObservableProperty] private DiscordModeOptionViewModel? selectedDiscordMode;
+
+    // What was last saved, so re-focusing a field or rebuilding a list does not reset verification.
+    private string _savedTelegramChatId = "";
+    private string _savedDiscordChannelId = "";
+    private DiscordDeliveryMode _savedDiscordMode = DiscordDeliveryMode.Webhook;
 
     [ObservableProperty] private bool telegramEnabled;
     [ObservableProperty] private bool desktopNotifyScheduledReset;
@@ -73,6 +81,38 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
         _setStatusMessage = setStatusMessage;
         _setBusy = setBusy;
     }
+
+    partial void OnSelectedDiscordModeChanged(DiscordModeOptionViewModel? value)
+    {
+        if (value is not null) DiscordMode = value.Mode;
+    }
+
+    partial void OnDiscordModeChanged(DiscordDeliveryMode value)
+    {
+        OnPropertyChanged(nameof(IsDiscordBotMode));
+        OnPropertyChanged(nameof(DiscordSecretLabel));
+        OnPropertyChanged(nameof(DiscordSetupHelp));
+    }
+
+    partial void OnTelegramHasSecretChanged(bool value) => OnPropertyChanged(nameof(TelegramTokenState));
+    partial void OnDiscordHasSecretChanged(bool value) => OnPropertyChanged(nameof(DiscordSecretState));
+
+    public bool IsDiscordBotMode => DiscordMode == DiscordDeliveryMode.BotToken;
+
+    public string TelegramBotTokenText => T("Токен бота", "Bot token");
+    public string TelegramSetupHelp => T(
+        "1. Создайте бота у @BotFather и вставьте его токен.\n2. Напишите своему боту /start (или добавьте его в группу/канал).\n3. Укажите Chat ID: свой ID покажет @userinfobot, у групп и каналов он начинается с -100.\n4. Нажмите «Проверить» — придёт тестовое сообщение со статусом аккаунтов.",
+        "1. Create a bot with @BotFather and paste its token.\n2. Send /start to your bot (or add it to a group/channel).\n3. Enter the Chat ID: @userinfobot shows yours; group and channel IDs start with -100.\n4. Click Test — you will receive a test message with your account status.");
+    public string NotificationModeText => T("Способ отправки", "Delivery mode");
+    public string DiscordSecretLabel => IsDiscordBotMode ? T("Токен бота", "Bot token") : "Webhook URL";
+    public string DiscordSetupHelp => IsDiscordBotMode
+        ? T("Создайте приложение на discord.com/developers, добавьте бота на сервер с правами View Channel, Send Messages и Embed Links. Channel ID: включите режим разработчика → ПКМ по каналу → «Копировать ID».",
+            "Create an app at discord.com/developers and add the bot to your server with View Channel, Send Messages and Embed Links. Channel ID: enable Developer Mode → right-click the channel → Copy ID.")
+        : T("Настройки канала → Интеграции → Вебхуки → «Новый вебхук» → «Копировать URL вебхука». Самый простой способ.",
+            "Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL. The simplest option.");
+    public string TestShortText => T("Проверить", "Test");
+    public string SetupTitle => T("Подключение", "Connection");
+    public string SendEnabledHint => T("Включится после успешной проверки.", "Available after a successful test.");
 
     public string NotificationsText => T("Уведомления", "Notifications");
     public string NotificationsHelp => T("События проверяются при каждом автообновлении лимитов (интервал — в настройках автоматизации), пока Agent Switcher запущен, включая работу в трее.", "Events are checked on every automatic usage refresh (interval in Automation settings) while Agent Switcher is running, including in the tray.");
@@ -117,6 +157,9 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
         var discord = await _notificationSettings.GetAsync(NotificationChannelKind.Discord);
         TelegramEnabled = telegram.Enabled;
         TelegramChatId = telegram.Destination;
+        _savedTelegramChatId = telegram.Destination.Trim();
+        _savedDiscordChannelId = discord.DiscordMode == DiscordDeliveryMode.Webhook ? "" : discord.Destination.Trim();
+        _savedDiscordMode = discord.DiscordMode;
         TelegramHasSecret = await _notificationSecrets.ExistsAsync(NotificationChannelKind.Telegram);
         TelegramVerified = telegram.IsVerified && TelegramHasSecret;
         TelegramNotificationStatus = StatusText(telegram);
@@ -125,6 +168,7 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
         DiscordEnabled = discord.Enabled;
         DiscordChannelId = discord.DiscordMode == DiscordDeliveryMode.Webhook ? "" : discord.Destination;
         DiscordMode = discord.DiscordMode;
+        RebuildDiscordModeOptions();
         DiscordHasSecret = await _notificationSecrets.ExistsAsync(NotificationChannelKind.Discord);
         DiscordVerified = discord.IsVerified && DiscordHasSecret;
         DiscordNotificationStatus = StatusText(discord);
@@ -191,6 +235,15 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
         }
     }
 
+    public void RebuildDiscordModeOptions()
+    {
+        var mode = DiscordMode;
+        DiscordModeOptions.Clear();
+        DiscordModeOptions.Add(new(DiscordDeliveryMode.Webhook, T("Вебхук (рекомендуется)", "Webhook (recommended)")));
+        DiscordModeOptions.Add(new(DiscordDeliveryMode.BotToken, T("Бот (токен + Channel ID)", "Bot (token + Channel ID)")));
+        SelectedDiscordMode = DiscordModeOptions.First(x => x.Mode == mode);
+    }
+
     public async Task SaveAsync(NotificationChannelKind channel)
     {
         var settings = CurrentNotificationSettings(channel);
@@ -222,17 +275,23 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
             var result = await _notificationDispatcher.TestAsync(channel, settings, newSecret);
             if (result.Success)
             {
+                // A successful test is the point where the user clearly wants this channel: turn it on.
                 if (channel == NotificationChannelKind.Telegram)
                 {
                     TelegramHasSecret = true;
                     TelegramVerified = true;
-                    TelegramNotificationStatus = T("Тестовое сообщение отправлено.", "Test sent.");
+                    TelegramEnabled = true;
+                    _savedTelegramChatId = TelegramChatId.Trim();
+                    TelegramNotificationStatus = T("Тестовое сообщение отправлено — уведомления включены.", "Test sent — notifications are on.");
                 }
                 else
                 {
                     DiscordHasSecret = true;
                     DiscordVerified = true;
-                    DiscordNotificationStatus = T("Тестовое сообщение отправлено.", "Test sent.");
+                    DiscordEnabled = true;
+                    _savedDiscordChannelId = DiscordChannelId.Trim();
+                    _savedDiscordMode = DiscordMode;
+                    DiscordNotificationStatus = T("Тестовое сообщение отправлено — уведомления включены.", "Test sent — notifications are on.");
                 }
                 _setStatusMessage?.Invoke(T("Тестовое уведомление успешно доставлено", "Test notification delivered successfully"));
             }
@@ -282,6 +341,13 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
 
     public async Task InvalidateConfigurationAsync(NotificationChannelKind channel)
     {
+        // Only a real change of the destination or mode needs a new test.
+        var changed = channel == NotificationChannelKind.Telegram
+            ? !string.Equals(TelegramChatId.Trim(), _savedTelegramChatId, StringComparison.Ordinal)
+            : DiscordMode != _savedDiscordMode ||
+              (DiscordMode == DiscordDeliveryMode.BotToken && !string.Equals(DiscordChannelId.Trim(), _savedDiscordChannelId, StringComparison.Ordinal));
+        if (!changed) return;
+
         if (channel == NotificationChannelKind.Telegram)
         {
             TelegramVerified = false;
@@ -378,6 +444,15 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
 
     public void NotifyLanguageChanged()
     {
+        RebuildDiscordModeOptions();
+        OnPropertyChanged(nameof(TelegramBotTokenText));
+        OnPropertyChanged(nameof(TelegramSetupHelp));
+        OnPropertyChanged(nameof(NotificationModeText));
+        OnPropertyChanged(nameof(DiscordSecretLabel));
+        OnPropertyChanged(nameof(DiscordSetupHelp));
+        OnPropertyChanged(nameof(TestShortText));
+        OnPropertyChanged(nameof(SetupTitle));
+        OnPropertyChanged(nameof(SendEnabledHint));
         OnPropertyChanged(nameof(DesktopNotificationsTitle));
         OnPropertyChanged(nameof(DesktopNotificationsHelp));
         OnPropertyChanged(nameof(DesktopNotifyUnscheduledResetText));

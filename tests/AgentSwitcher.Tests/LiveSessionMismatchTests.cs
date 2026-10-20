@@ -534,11 +534,11 @@ public sealed class LiveSessionMismatchTests : IDisposable
         AccountProvider provider, string language, string expectedTitle, string expectedHelp)
     {
         L10n.Apply(language);
-        var title = L10n.Format("NoAccountsProvider", provider);
+        var title = L10n.Format("NoAccountsProvider", ProviderDisplay.Name(provider));
 
         var providerArg = L10n.IsEnglish
-            ? (provider == AccountProvider.Antigravity ? "an Antigravity" : $"a {provider}")
-            : provider.ToString();
+            ? (provider == AccountProvider.Antigravity ? "an Antigravity IDE" : $"a {ProviderDisplay.Name(provider)}")
+            : ProviderDisplay.Name(provider);
         var help = L10n.Format("NoAccountsHelpProvider", providerArg);
 
         Assert.Equal(expectedTitle, title);
