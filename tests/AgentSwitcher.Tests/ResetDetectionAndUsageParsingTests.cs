@@ -53,7 +53,7 @@ public sealed class ResetDetectionAndUsageParsingTests
         AccountStatus.Active, true, Now, null, Now, AccountProvider.Codex);
 
     [Fact]
-    public void Detector_ReportsUnscheduledResetOncePerRefresh()
+    public void Detector_ReportsUnscheduledReset_SeparatelyFor5hAndWeekly()
     {
         var detector = new NotificationEventDetector();
         var profile = Profile();
@@ -64,9 +64,26 @@ public sealed class ResetDetectionAndUsageParsingTests
         detector.Detect(new UsageRefreshResult(profile, previous, previous, AccountStatus.Active, AccountStatus.Active));
         var events = detector.Detect(new UsageRefreshResult(profile, previous, current, AccountStatus.Active, AccountStatus.Active));
 
-        var reset = Assert.Single(events, x => x.Type == NotificationEventType.UnscheduledReset);
-        Assert.Contains("hourly", reset.Detail);
-        Assert.Contains("weekly", reset.Detail);
+        var shortReset = Assert.Single(events, x => x.Type == NotificationEventType.UnscheduledReset);
+        Assert.Equal("hourly", shortReset.Detail);
+        var weeklyReset = Assert.Single(events, x => x.Type == NotificationEventType.UnscheduledResetWeekly);
+        Assert.Equal("weekly", weeklyReset.Detail);
+        Assert.Contains("Unscheduled weekly reset", NotificationMessageFormatter.Format(weeklyReset, english: true, 4096));
+        Assert.DoesNotContain(events, x => x.Type.IsScheduledReset());
+    }
+
+    [Fact]
+    public void Detector_ScheduledWeeklyReset_IsItsOwnEvent()
+    {
+        var detector = new NotificationEventDetector();
+        var profile = Profile();
+        var previous = new UsageSnapshot(profile.Id, [Window(80, Now.AddHours(3), "hourly", 18000), Window(20, Now.AddMinutes(-2))], Now.AddMinutes(-5), true, "");
+        var current = new UsageSnapshot(profile.Id, [Window(78, Now.AddHours(3), "hourly", 18000), Window(100, Now.AddDays(7))], Now, true, "");
+
+        detector.Detect(new UsageRefreshResult(profile, previous, previous, AccountStatus.Active, AccountStatus.Active));
+        var events = detector.Detect(new UsageRefreshResult(profile, previous, current, AccountStatus.Active, AccountStatus.Active));
+
+        Assert.Single(events, x => x.Type == NotificationEventType.ScheduledResetWeekly);
         Assert.DoesNotContain(events, x => x.Type == NotificationEventType.ScheduledReset);
     }
 
@@ -81,7 +98,7 @@ public sealed class ResetDetectionAndUsageParsingTests
         detector.Detect(new UsageRefreshResult(profile, previous, previous, AccountStatus.Active, AccountStatus.Active));
         var events = detector.Detect(new UsageRefreshResult(profile, previous, current, AccountStatus.Active, AccountStatus.Active, PreviousResetCredits: 1));
 
-        var reset = Assert.Single(events, x => x.Type == NotificationEventType.UnscheduledReset);
+        var reset = Assert.Single(events, x => x.Type.IsUnscheduledReset());
         Assert.Contains("credit-used", reset.Detail);
         Assert.Contains("Saved reset redeemed", NotificationMessageFormatter.Format(reset, english: true, 4096));
     }

@@ -24,6 +24,14 @@ public static class QuotaResetClassifier
     // After a reset the window is (nearly) full again.
     private const double RefilledPercent = 90;
 
+    // 5-hour style windows versus weekly/monthly ones; the length decides, the name is a fallback.
+    public static bool IsShortWindow(QuotaWindow window)
+    {
+        if (window.WindowSeconds is > 0 and var seconds) return seconds <= 86400;
+        var kind = window.Kind.ToLowerInvariant();
+        return kind == "hourly" || kind.Contains("5h") || kind.Contains("five") || kind.Contains("5_hour");
+    }
+
     public static QuotaResetKind Classify(QuotaWindow previous, QuotaWindow current, DateTimeOffset now)
     {
         if (previous.PercentLeft is not double before || current.PercentLeft is not double after) return QuotaResetKind.None;

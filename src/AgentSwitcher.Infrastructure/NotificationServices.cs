@@ -114,17 +114,25 @@ public sealed class NotificationEventDetector : INotificationEventDetector
             if (before <= 0 && after > 0)
                 events.Add(Create(refresh.Profile, NotificationEventType.QuotaRecovered, now, current, before, after));
         }
-        foreach (var group in resetWindows.GroupBy(x => x.Kind))
+        // One event per (scheduled/unscheduled, 5-hour/weekly) so each can be switched on separately.
+        foreach (var group in resetWindows.GroupBy(x => (x.Kind, Short: QuotaResetClassifier.IsShortWindow(x.Current))))
         {
             var first = group.First();
-            var type = group.Key == QuotaResetKind.Unscheduled ? NotificationEventType.UnscheduledReset : NotificationEventType.ScheduledReset;
+            var unscheduled = group.Key.Kind == QuotaResetKind.Unscheduled;
+            var type = (unscheduled, group.Key.Short) switch
+            {
+                (true, true) => NotificationEventType.UnscheduledReset,
+                (true, false) => NotificationEventType.UnscheduledResetWeekly,
+                (false, true) => NotificationEventType.ScheduledReset,
+                _ => NotificationEventType.ScheduledResetWeekly
+            };
             // For a free reset, say whether it came from redeeming a saved reset.
-            var creditUsed = group.Key == QuotaResetKind.Unscheduled &&
+            var creditUsed = unscheduled &&
                 refresh.PreviousResetCredits is int creditsBefore && refresh.Current.ResetCreditsAvailable is int creditsAfter && creditsAfter < creditsBefore;
             var detail = string.Join(",", group.Select(x => x.Current.Kind)) + (creditUsed ? ";credit-used" : "");
             var evt = Create(refresh.Profile, type, now, first.Current, first.Previous.PercentLeft, first.Current.PercentLeft, detail);
             // Keep the announced reset time that was skipped, so the message can say how early it came.
-            events.Add(type == NotificationEventType.UnscheduledReset ? evt with { ResetAt = first.Previous.ResetAt } : evt);
+            events.Add(unscheduled ? evt with { ResetAt = first.Previous.ResetAt } : evt);
         }
         return events;
     }

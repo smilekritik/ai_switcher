@@ -693,7 +693,9 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
             values.GetValueOrDefault("track_antigravity", "true") == "true",
             values.GetValueOrDefault("desktop_notify_scheduled_reset", "false") == "true",
             values.GetValueOrDefault("desktop_notify_unscheduled_reset", "true") == "true",
-            values.GetValueOrDefault("desktop_notify_reset_credit", "true") == "true");
+            values.GetValueOrDefault("desktop_notify_reset_credit", "true") == "true",
+            values.GetValueOrDefault("desktop_notify_scheduled_reset_weekly", "false") == "true",
+            values.GetValueOrDefault("desktop_notify_unscheduled_reset_weekly", "true") == "true");
     }
 
     public async Task SaveSettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)
@@ -743,7 +745,9 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
             ("track_antigravity", settings.TrackAntigravity ? "true" : "false"),
             ("desktop_notify_scheduled_reset", settings.DesktopNotifyScheduledReset ? "true" : "false"),
             ("desktop_notify_unscheduled_reset", settings.DesktopNotifyUnscheduledReset ? "true" : "false"),
-            ("desktop_notify_reset_credit", settings.DesktopNotifyResetCredit ? "true" : "false")
+            ("desktop_notify_reset_credit", settings.DesktopNotifyResetCredit ? "true" : "false"),
+            ("desktop_notify_scheduled_reset_weekly", settings.DesktopNotifyScheduledResetWeekly ? "true" : "false"),
+            ("desktop_notify_unscheduled_reset_weekly", settings.DesktopNotifyUnscheduledResetWeekly ? "true" : "false")
         })
         { var c = connection.CreateCommand(); c.Transaction = (SqliteTransaction)transaction; c.CommandText = "INSERT INTO settings(key,value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=$v"; Add(c, "$k", key); Add(c, "$v", value ?? ""); await c.ExecuteNonQueryAsync(cancellationToken); }
         await transaction.CommitAsync(cancellationToken);

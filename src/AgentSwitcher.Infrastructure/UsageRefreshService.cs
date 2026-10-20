@@ -282,7 +282,7 @@ public sealed class UsageRefreshService(
             foreach (var evt in events)
             {
                 // Free resets go to the activity log too, so they can be looked up later.
-                if (evt.Type == NotificationEventType.UnscheduledReset)
+                if (evt.Type.IsUnscheduledReset())
                     await repository.AddHistoryAsync("free_reset", profile.Id,
                         evt.Detail.Contains("credit-used", StringComparison.Ordinal)
                             ? $"{profile.DisplayName}: saved reset redeemed ({evt.WindowKind} {evt.PreviousPercent:0}% → {evt.CurrentPercent:0}%)"

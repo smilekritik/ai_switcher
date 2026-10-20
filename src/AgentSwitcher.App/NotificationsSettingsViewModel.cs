@@ -47,6 +47,8 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
     [ObservableProperty] private bool desktopNotifyScheduledReset;
     [ObservableProperty] private bool desktopNotifyUnscheduledReset = true;
     [ObservableProperty] private bool desktopNotifyResetCredit = true;
+    [ObservableProperty] private bool desktopNotifyScheduledResetWeekly;
+    [ObservableProperty] private bool desktopNotifyUnscheduledResetWeekly = true;
     [ObservableProperty] private string telegramChatId = "";
     [ObservableProperty] private bool telegramHasSecret;
     [ObservableProperty] private bool telegramVerified;
@@ -132,21 +134,27 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
     public string DesktopNotificationsHelp => T(
         "Всплывающие уведомления из трея — работают без Telegram и Discord. «Внеплановый» — лимит восстановился раньше объявленного времени сброса: это бесплатный ресет (общий ресет от провайдера или использованный сохранённый ресет).",
         "Tray pop-ups that work without Telegram or Discord. “Unscheduled” means a limit refilled before its announced reset time: a free reset (a provider-wide reset or a redeemed saved reset).");
-    public string DesktopNotifyUnscheduledResetText => T("Внеплановый (бесплатный) ресет", "Unscheduled (free) reset");
+    public string DesktopNotifyUnscheduledResetText => T("Внеплановый ресет 5ч (бесплатный)", "Unscheduled 5h reset (free)");
+    public string DesktopNotifyUnscheduledResetWeeklyText => T("Внеплановый недельный ресет (бесплатный)", "Unscheduled weekly reset (free)");
     public string DesktopNotifyResetCreditText => T("Выдан сохранённый ресет, который можно активировать (Codex)", "A saved reset is ready to redeem (Codex)");
-    public string DesktopNotifyScheduledResetText => T("Обычный плановый ресет (каждые 5 ч / раз в неделю — может быть часто)", "Regular scheduled reset (every 5h / weekly — can be frequent)");
+    public string DesktopNotifyScheduledResetText => T("Плановый ресет 5ч (каждые 5 часов — часто)", "Scheduled 5h reset (every 5 hours — frequent)");
+    public string DesktopNotifyScheduledResetWeeklyText => T("Плановый недельный ресет", "Scheduled weekly reset");
 
     public void InitializeDesktop(AppSettings settings)
     {
         DesktopNotifyScheduledReset = settings.DesktopNotifyScheduledReset;
         DesktopNotifyUnscheduledReset = settings.DesktopNotifyUnscheduledReset;
         DesktopNotifyResetCredit = settings.DesktopNotifyResetCredit;
+        DesktopNotifyScheduledResetWeekly = settings.DesktopNotifyScheduledResetWeekly;
+        DesktopNotifyUnscheduledResetWeekly = settings.DesktopNotifyUnscheduledResetWeekly;
     }
 
     public bool IsDesktopEnabled(NotificationEventType type) => type switch
     {
         NotificationEventType.ScheduledReset => DesktopNotifyScheduledReset,
         NotificationEventType.UnscheduledReset => DesktopNotifyUnscheduledReset,
+        NotificationEventType.ScheduledResetWeekly => DesktopNotifyScheduledResetWeekly,
+        NotificationEventType.UnscheduledResetWeekly => DesktopNotifyUnscheduledResetWeekly,
         NotificationEventType.ResetCreditAvailable => DesktopNotifyResetCredit,
         _ => false
     };
@@ -392,9 +400,11 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
 
         var resetItems = new List<NotificationEventOptionViewModel>
         {
-            new(NotificationEventType.UnscheduledReset, T("Внеплановый (бесплатный) ресет", "Unscheduled (free) reset"), T("Ресеты лимитов", "Limit resets"), enabled.HasFlag(NotificationEventType.UnscheduledReset)),
+            new(NotificationEventType.UnscheduledReset, T("Внеплановый ресет 5ч (бесплатный)", "Unscheduled 5h reset (free)"), T("Ресеты лимитов", "Limit resets"), enabled.HasFlag(NotificationEventType.UnscheduledReset)),
+            new(NotificationEventType.UnscheduledResetWeekly, T("Внеплановый недельный ресет (бесплатный)", "Unscheduled weekly reset (free)"), T("Ресеты лимитов", "Limit resets"), enabled.HasFlag(NotificationEventType.UnscheduledResetWeekly)),
             new(NotificationEventType.ResetCreditAvailable, T("Выдан сохранённый ресет (Codex)", "Saved reset granted (Codex)"), T("Ресеты лимитов", "Limit resets"), enabled.HasFlag(NotificationEventType.ResetCreditAvailable)),
-            new(NotificationEventType.ScheduledReset, T("Обычный плановый ресет", "Regular scheduled reset"), T("Ресеты лимитов", "Limit resets"), enabled.HasFlag(NotificationEventType.ScheduledReset))
+            new(NotificationEventType.ScheduledReset, T("Плановый ресет 5ч (каждые 5 часов)", "Scheduled 5h reset (every 5 hours)"), T("Ресеты лимитов", "Limit resets"), enabled.HasFlag(NotificationEventType.ScheduledReset)),
+            new(NotificationEventType.ScheduledResetWeekly, T("Плановый недельный ресет", "Scheduled weekly reset"), T("Ресеты лимитов", "Limit resets"), enabled.HasFlag(NotificationEventType.ScheduledResetWeekly))
         };
 
         var authItems = new List<NotificationEventOptionViewModel>
@@ -458,6 +468,8 @@ public sealed partial class NotificationsSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(DesktopNotifyUnscheduledResetText));
         OnPropertyChanged(nameof(DesktopNotifyResetCreditText));
         OnPropertyChanged(nameof(DesktopNotifyScheduledResetText));
+        OnPropertyChanged(nameof(DesktopNotifyUnscheduledResetWeeklyText));
+        OnPropertyChanged(nameof(DesktopNotifyScheduledResetWeeklyText));
         OnPropertyChanged(nameof(NotificationsText));
         OnPropertyChanged(nameof(NotificationsHelp));
         OnPropertyChanged(nameof(TelegramTokenState));

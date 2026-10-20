@@ -531,7 +531,9 @@ public sealed record AppSettings(
     bool TrackAntigravity = true,
     bool DesktopNotifyScheduledReset = false,
     bool DesktopNotifyUnscheduledReset = true,
-    bool DesktopNotifyResetCredit = true)
+    bool DesktopNotifyResetCredit = true,
+    bool DesktopNotifyScheduledResetWeekly = false,
+    bool DesktopNotifyUnscheduledResetWeekly = true)
 {
     // A provider with tracking off is ignored everywhere: no usage refresh, no live-session
     // detection, no auto-failover, no notifications, and it is hidden from navigation and the tray.
@@ -701,12 +703,24 @@ public enum NotificationEventType
     AccountSwitched = 1 << 7,
     RefreshFailures = 1 << 8,
     AutoFailover = 1 << 9,
-    // A quota window refilled at its regular reset time.
+    // The short (5-hour) window refilled at its regular reset time.
     ScheduledReset = 1 << 10,
-    // A quota window refilled well before its announced reset time (a free reset).
+    // The short (5-hour) window refilled well before its announced reset time (a free reset).
     UnscheduledReset = 1 << 11,
     // The provider granted a saved reset that can be redeemed on demand.
-    ResetCreditAvailable = 1 << 12
+    ResetCreditAvailable = 1 << 12,
+    // Same as the two above for the long windows (weekly, monthly, model-specific weekly).
+    ScheduledResetWeekly = 1 << 13,
+    UnscheduledResetWeekly = 1 << 14
+}
+
+public static class NotificationEventTypeExtensions
+{
+    public static bool IsUnscheduledReset(this NotificationEventType type) =>
+        type is NotificationEventType.UnscheduledReset or NotificationEventType.UnscheduledResetWeekly;
+
+    public static bool IsScheduledReset(this NotificationEventType type) =>
+        type is NotificationEventType.ScheduledReset or NotificationEventType.ScheduledResetWeekly;
 }
 
 public sealed record NotificationChannelSettings(
@@ -731,6 +745,7 @@ public sealed record NotificationChannelSettings(
         NotificationEventType.ApiBudgetRecovered |
         NotificationEventType.AutoFailover |
         NotificationEventType.UnscheduledReset |
+        NotificationEventType.UnscheduledResetWeekly |
         NotificationEventType.ResetCreditAvailable;
 
     public static NotificationChannelSettings Default(NotificationChannelKind channel) =>
