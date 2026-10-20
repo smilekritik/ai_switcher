@@ -25,11 +25,56 @@ public sealed class ResetDetectionAndUsageParsingTests
         Assert.Equal(QuotaResetKind.Scheduled, kind);
     }
 
-    [Fact]
-    public void Classify_RefillWithinToleranceOfReset_IsScheduled()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(9)]
+    [InlineData(10)]
+    public void Classify_5hRefillWithinTenMinutesOfReset_IsScheduled(int minutesEarly)
     {
-        var kind = QuotaResetClassifier.Classify(Window(20, Now.AddMinutes(2)), Window(100, Now.AddDays(7)), Now);
+        var kind = QuotaResetClassifier.Classify(Window(20, Now.AddMinutes(minutesEarly), "hourly", 18000), Window(100, Now.AddHours(5), "hourly", 18000), Now);
         Assert.Equal(QuotaResetKind.Scheduled, kind);
+    }
+
+    [Fact]
+    public void Classify_5hRefillElevenMinutesEarly_IsUnscheduled()
+    {
+        var kind = QuotaResetClassifier.Classify(Window(20, Now.AddMinutes(11), "hourly", 18000), Window(100, Now.AddHours(5), "hourly", 18000), Now);
+        Assert.Equal(QuotaResetKind.Unscheduled, kind);
+    }
+
+    [Fact]
+    public void Classify_WeeklyRefillAFewHoursEarly_IsStillScheduled()
+    {
+        // 3% of a week is about 5 hours.
+        Assert.Equal(QuotaResetKind.Scheduled, QuotaResetClassifier.Classify(Window(20, Now.AddHours(4)), Window(100, Now.AddDays(7)), Now));
+        Assert.Equal(QuotaResetKind.Unscheduled, QuotaResetClassifier.Classify(Window(20, Now.AddHours(6)), Window(100, Now.AddDays(7)), Now));
+    }
+
+    [Fact]
+    public void FirstRefreshAfterStart_ReportsFreeResetThatHappenedWhileClosed_ButNotStaleEvents()
+    {
+        var detector = new NotificationEventDetector();
+        var profile = Profile();
+        // Last reading before the app was closed, a day ago: weekly at 5%, reset announced in 3 days.
+        var beforeClose = new UsageSnapshot(profile.Id, [Window(5, Now.AddDays(3))], Now.AddDays(-1), true, "");
+        var afterStart = new UsageSnapshot(profile.Id, [Window(100, Now.AddDays(7))], Now, true, "");
+
+        var events = detector.Detect(new UsageRefreshResult(profile, beforeClose, afterStart, AccountStatus.Active, AccountStatus.Active));
+
+        Assert.Single(events, x => x.Type == NotificationEventType.UnscheduledResetWeekly);
+        Assert.DoesNotContain(events, x => x.Type == NotificationEventType.QuotaRecovered);
+    }
+
+    [Fact]
+    public void FirstRefreshAfterStart_RegularResetWhileClosed_IsSilent()
+    {
+        var detector = new NotificationEventDetector();
+        var profile = Profile();
+        // Closed for a week; the announced reset passed in the meantime.
+        var beforeClose = new UsageSnapshot(profile.Id, [Window(5, Now.AddDays(-2))], Now.AddDays(-7), true, "");
+        var afterStart = new UsageSnapshot(profile.Id, [Window(100, Now.AddDays(5))], Now, true, "");
+
+        Assert.Empty(detector.Detect(new UsageRefreshResult(profile, beforeClose, afterStart, AccountStatus.Active, AccountStatus.Active)));
     }
 
     [Theory]

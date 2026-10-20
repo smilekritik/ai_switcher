@@ -17,8 +17,11 @@ public sealed record ResetCreditRedeemResult(bool Success, string Code, int Wind
 
 public static class QuotaResetClassifier
 {
-    // Refresh timing and provider rounding make the reported reset time slightly fuzzy.
-    private static readonly TimeSpan ScheduleTolerance = TimeSpan.FromMinutes(3);
+    // Refresh timing, clock skew and provider rounding make the announced reset time fuzzy, so a
+    // refill this close to it is a regular reset: at least 10 minutes, or 3% of the window
+    // (~5 hours for a weekly window, where an "early" reset by less is not worth calling free).
+    private static readonly TimeSpan MinimumScheduleTolerance = TimeSpan.FromMinutes(10);
+    private const double RelativeScheduleTolerance = 0.03;
     // Minimum refill (percentage points) that counts as a reset rather than normal jitter.
     private const double MinimumGain = 10;
     // After a reset the window is (nearly) full again.
@@ -40,6 +43,13 @@ public static class QuotaResetClassifier
         // Without an announced reset time we cannot tell a free reset from a regular one, so do
         // not claim a free one.
         if (previous.ResetAt is not { } announced) return QuotaResetKind.Scheduled;
-        return now + ScheduleTolerance >= announced ? QuotaResetKind.Scheduled : QuotaResetKind.Unscheduled;
+        return now + Tolerance(previous) >= announced ? QuotaResetKind.Scheduled : QuotaResetKind.Unscheduled;
+    }
+
+    public static TimeSpan Tolerance(QuotaWindow window)
+    {
+        var seconds = window.WindowSeconds is > 0 and var s ? s : (IsShortWindow(window) ? 5 * 3600 : 7 * 86400);
+        var relative = TimeSpan.FromSeconds(seconds * RelativeScheduleTolerance);
+        return relative > MinimumScheduleTolerance ? relative : MinimumScheduleTolerance;
     }
 }
