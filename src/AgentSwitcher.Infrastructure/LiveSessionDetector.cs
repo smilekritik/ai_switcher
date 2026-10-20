@@ -50,7 +50,8 @@ public sealed class LiveSessionDetector(
 
                 var email = desc.SuggestedEmail ?? "";
                 // Same rule as switching and refresh: never match a Codex session by e-mail alone.
-                var matched = CodexSessionMatcher.Find(providerProfiles, desc);
+                var matched = CodexSessionMatcher.Find(providerProfiles, desc)
+                    ?? await RepairCodexProfileFromVaultAsync(allProfiles, desc, cancellationToken);
                 string fingerprint;
                 try
                 {
@@ -324,6 +325,32 @@ public sealed class LiveSessionDetector(
 
         await repository.AddHistoryAsync("live-import", profile.Id, $"{profile.Provider}: Imported live session \"{profile.DisplayName}\"", true, cancellationToken);
         return profile with { IsActive = true, Status = AccountStatus.Active };
+    }
+
+    // A profile saved by an older version may carry a fingerprint its own saved session no longer
+    // produces. If that saved copy is this live session (same workspace, same person), fix the
+    // stored fingerprint and treat the profile as matched instead of reporting a foreign session.
+    private async Task<AccountProfile?> RepairCodexProfileFromVaultAsync(IReadOnlyList<AccountProfile> all, SessionDescriptor live, CancellationToken cancellationToken)
+    {
+        foreach (var profile in all.Where(x => x.Provider == AccountProvider.Codex))
+        {
+            SessionDescriptor saved;
+            try
+            {
+                if (!await vault.ExistsAsync(profile.Id, cancellationToken)) continue;
+                var bytes = await vault.ReadAsync(profile.Id, cancellationToken);
+                try { saved = inspector.Inspect(bytes); }
+                finally { CryptographicOperations.ZeroMemory(bytes); }
+            }
+            catch { continue; }
+            if (saved.Fingerprint != live.Fingerprint || saved.UserFingerprint != live.UserFingerprint) continue;
+            if (CodexSessionMatcher.RepairedFingerprint(profile, saved, all) is not { } repaired) continue;
+            var updated = CodexSessionMatcher.Stamp(profile with { Fingerprint = repaired, UpdatedAt = DateTimeOffset.UtcNow }, saved);
+            if (!CodexSessionMatcher.Matches(updated, live)) continue;
+            await repository.UpsertProfileAsync(updated, cancellationToken);
+            return updated;
+        }
+        return null;
     }
 
     // Codex import re-checks the identity against the bytes being saved (the detection may be
