@@ -175,6 +175,51 @@ public sealed class ResetDetectionAndUsageParsingTests
     }
 
     [Fact]
+    public async Task NotificationSettingsUpgrade_EnablesWeeklyResetsWhereFiveHourOnesWereOn()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "reset-upgrade-" + Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root, Path.Combine(root, "app.db"), Path.Combine(root, "vault"), Path.Combine(root, "backups"), Path.Combine(root, ".codex"));
+        try
+        {
+            var repository = new SqliteNotificationSettingsRepository(paths);
+            await repository.InitializeAsync();
+            // Saved by the previous version: 5h options only, no events_version yet.
+            var stored = NotificationEventType.ReauthenticationRequired | NotificationEventType.UnscheduledReset |
+                NotificationEventType.ScheduledReset | NotificationEventType.ResetCreditAvailable;
+            await repository.SaveAsync(NotificationChannelSettings.Default(NotificationChannelKind.Telegram) with { Destination = "1", EnabledEvents = stored });
+            // Saved before reset alerts existed at all.
+            await repository.SaveAsync(NotificationChannelSettings.Default(NotificationChannelKind.Discord) with { EnabledEvents = NotificationEventType.QuotaExhausted });
+            await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={paths.Database};Pooling=False"))
+            {
+                await connection.OpenAsync();
+                var reset = connection.CreateCommand();
+                reset.CommandText = "UPDATE notification_settings SET events_version=0";
+                await reset.ExecuteNonQueryAsync();
+            }
+
+            await repository.InitializeAsync();
+            var telegram = (await repository.GetAsync(NotificationChannelKind.Telegram)).EnabledEvents;
+            var discord = (await repository.GetAsync(NotificationChannelKind.Discord)).EnabledEvents;
+
+            Assert.True(telegram.HasFlag(NotificationEventType.UnscheduledResetWeekly));
+            Assert.True(telegram.HasFlag(NotificationEventType.ScheduledResetWeekly));
+            Assert.True(discord.HasFlag(NotificationEventType.UnscheduledResetWeekly));
+            Assert.True(discord.HasFlag(NotificationEventType.UnscheduledReset));
+            Assert.False(discord.HasFlag(NotificationEventType.ScheduledReset));
+
+            // Runs once: a later explicit choice is kept.
+            await repository.SaveAsync((await repository.GetAsync(NotificationChannelKind.Telegram)) with { EnabledEvents = NotificationEventType.UnscheduledReset });
+            await repository.InitializeAsync();
+            Assert.Equal(NotificationEventType.UnscheduledReset, (await repository.GetAsync(NotificationChannelKind.Telegram)).EnabledEvents);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void ClaudeUsage_ParsesLimitsArray()
     {
         using var doc = JsonDocument.Parse("""

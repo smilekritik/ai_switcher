@@ -8,6 +8,10 @@ namespace AgentSwitcher.Infrastructure;
 
 public sealed class SqliteNotificationSettingsRepository(AppPaths paths) : INotificationSettingsRepository
 {
+    // Bumped when new event types are added, so channels saved earlier get sensible values for
+    // them instead of silently missing them (unchecked options look identical to "off by choice").
+    private const int EventsVersion = 1;
+
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         paths.EnsureDirectories();
@@ -62,6 +66,46 @@ public sealed class SqliteNotificationSettingsRepository(AppPaths paths) : INoti
             await migrate.ExecuteNonQueryAsync(cancellationToken);
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 1 && ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
+        try
+        {
+            var migrate = connection.CreateCommand();
+            migrate.CommandText = "ALTER TABLE notification_settings ADD COLUMN events_version INTEGER NOT NULL DEFAULT 0";
+            await migrate.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 1 && ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
+        await UpgradeEnabledEventsAsync(connection, cancellationToken);
+    }
+
+    // v1: resets were split into 5-hour and weekly. A channel that had a reset type enabled gets
+    // its weekly counterpart too (the old option covered both); a channel saved before resets
+    // existed at all gets the default reset alerts.
+    private static async Task UpgradeEnabledEventsAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        const long allResets = (long)(NotificationEventType.ScheduledReset | NotificationEventType.UnscheduledReset |
+            NotificationEventType.ResetCreditAvailable | NotificationEventType.ScheduledResetWeekly | NotificationEventType.UnscheduledResetWeekly);
+        const long defaultResets = (long)(NotificationEventType.UnscheduledReset | NotificationEventType.UnscheduledResetWeekly |
+            NotificationEventType.ResetCreditAvailable);
+        var select = connection.CreateCommand();
+        select.CommandText = "SELECT channel, enabled_events FROM notification_settings WHERE events_version < $version";
+        select.Parameters.AddWithValue("$version", EventsVersion);
+        var rows = new List<(long Channel, long Events)>();
+        await using (var reader = await select.ExecuteReaderAsync(cancellationToken))
+            while (await reader.ReadAsync(cancellationToken)) rows.Add((reader.GetInt64(0), reader.GetInt64(1)));
+
+        foreach (var (channel, stored) in rows)
+        {
+            var events = (NotificationEventType)stored;
+            if (((long)events & allResets) == 0)
+                events |= (NotificationEventType)defaultResets;
+            if (events.HasFlag(NotificationEventType.UnscheduledReset)) events |= NotificationEventType.UnscheduledResetWeekly;
+            if (events.HasFlag(NotificationEventType.ScheduledReset)) events |= NotificationEventType.ScheduledResetWeekly;
+            var update = connection.CreateCommand();
+            update.CommandText = "UPDATE notification_settings SET enabled_events=$events, events_version=$version WHERE channel=$channel";
+            update.Parameters.AddWithValue("$events", (long)events);
+            update.Parameters.AddWithValue("$version", EventsVersion);
+            update.Parameters.AddWithValue("$channel", channel);
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     public async Task<NotificationChannelSettings> GetAsync(NotificationChannelKind channel, CancellationToken cancellationToken = default)
@@ -94,11 +138,11 @@ public sealed class SqliteNotificationSettingsRepository(AppPaths paths) : INoti
         await using var connection = await OpenAsync(cancellationToken);
         var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO notification_settings(channel,enabled,destination,enabled_events,discord_mode,last_success_at,last_error,is_verified,status_interval_hours,last_status_at)
-            VALUES($channel,$enabled,$destination,$events,$mode,$success,$error,$verified,$status_interval,$last_status)
+            INSERT INTO notification_settings(channel,enabled,destination,enabled_events,discord_mode,last_success_at,last_error,is_verified,status_interval_hours,last_status_at,events_version)
+            VALUES($channel,$enabled,$destination,$events,$mode,$success,$error,$verified,$status_interval,$last_status,$events_version)
             ON CONFLICT(channel) DO UPDATE SET enabled=$enabled,destination=$destination,enabled_events=$events,
               discord_mode=$mode,last_success_at=COALESCE($success,last_success_at),last_error=$error,is_verified=$verified,
-              status_interval_hours=$status_interval,last_status_at=$last_status
+              status_interval_hours=$status_interval,last_status_at=$last_status,events_version=$events_version
             """;
         command.Parameters.AddWithValue("$channel", (int)settings.Channel);
         command.Parameters.AddWithValue("$enabled", settings.Enabled ? 1 : 0);
@@ -110,6 +154,7 @@ public sealed class SqliteNotificationSettingsRepository(AppPaths paths) : INoti
         command.Parameters.AddWithValue("$verified", settings.IsVerified ? 1 : 0);
         command.Parameters.AddWithValue("$status_interval", settings.StatusIntervalHours);
         command.Parameters.AddWithValue("$last_status", (object?)settings.LastStatusAt?.ToString("O") ?? DBNull.Value);
+        command.Parameters.AddWithValue("$events_version", EventsVersion);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
