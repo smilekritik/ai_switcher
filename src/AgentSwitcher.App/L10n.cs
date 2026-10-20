@@ -308,7 +308,7 @@ public static class L10n
         {
             return T("Отказано в доступе к файлу или процессу.", "Access is denied to the file or process.");
         }
-        return raw;
+        return SwitchMessage(raw);
     }
 
     public static string Get(string key)
@@ -362,6 +362,93 @@ public static class L10n
             .Replace("Сначала переключите активное API-подключение.", "Switch away from the active API connection first.")
             .Replace("Месячный лимит", "Monthly limit")
             .Replace("токенов исчерпан. Увеличьте лимит или выберите ∞.", "tokens has been reached. Increase the limit or select ∞.");
+    }
+
+    // Usage status messages come from the provider services in one language (Codex/Antigravity in
+    // Russian, Claude in English) and are stored with the snapshot. Translate them for display in
+    // either direction; the last element marks a prefix followed by variable text.
+    private static readonly (string Ru, string En, bool Prefix)[] UsageMessages =
+    [
+        ("Требуется повторный вход.", "Sign-in required.", false),
+        ("Сервис лимитов временно отклонил запрос (HTTP 403).", "The usage service temporarily rejected the request (HTTP 403).", false),
+        ("Сервис лимитов вернул HTTP ", "The usage service returned HTTP ", true),
+        ("Формат ответа лимитов не распознан.", "The usage response format was not recognised.", false),
+        ("Лимиты обновлены.", "Usage updated.", false),
+        ("Обновление лимитов превысило время ожидания.", "The usage request timed out.", false),
+        ("Не удалось обновить лимиты Antigravity: ", "Could not refresh Antigravity IDE usage: ", true),
+        ("Не удалось обновить лимиты: ", "Could not refresh usage: ", true),
+        ("Токен не добавлен.", "No token saved.", false),
+        ("Токен доступа устарел — Codex обновит его при переключении на этот аккаунт. Показаны сохранённые данные.",
+            "The access token has expired — Codex renews it when you switch to this account. Showing saved data.", false),
+        ("Откройте Antigravity IDE, чтобы обновить лимиты.", "Open Antigravity IDE to refresh usage.", false),
+        ("В Antigravity IDE открыт другой аккаунт. Переключитесь на этот аккаунт и откройте IDE, чтобы обновить его лимиты.",
+            "Another account is open in Antigravity IDE. Switch to this account and open the IDE to refresh its usage.", false),
+        ("Лимиты моделей Antigravity обновлены.", "Antigravity IDE model usage updated.", false),
+        ("Обновление лимитов Antigravity превысило время ожидания.", "The Antigravity IDE usage request timed out.", false),
+        ("Данные получены из Antigravity IDE", "Data received from Antigravity IDE", false),
+        ("Требуется повторный вход в Claude.", "Claude login required.", false),
+        ("Учётные данные Claude Code не найдены.", "Claude Code credentials are not present.", false),
+        ("OAuth-токен Claude не найден.", "Claude OAuth token is not present.", false),
+        ("Лимиты Claude недоступны: нет активной подписки или OAuth отключён организацией (HTTP 403).",
+            "Claude usage unavailable: no active subscription or OAuth disabled by the organization (HTTP 403).", false),
+        ("Слишком много запросов к лимитам Claude (HTTP 429).", "Claude usage request was rate limited (HTTP 429).", false),
+        ("Лимиты Claude недоступны (HTTP ", "Claude usage unavailable (HTTP ", true),
+        ("Ответ Claude не содержит поддерживаемых лимитов.", "Claude usage response contains no supported windows.", false),
+        ("Лимиты Claude обновлены.", "Claude usage updated.", false),
+        ("Запрос лимитов Claude превысил время ожидания.", "Claude usage request timed out.", false),
+        ("Лимиты Claude временно недоступны.", "Claude usage is temporarily unavailable.", false),
+    ];
+
+    // Account-switching services report in English; shown as-is in English, translated for Russian.
+    private static readonly (string En, string Ru, bool Prefix)[] SwitchMessages =
+    [
+        ("Save the current unknown session before switching.", "Сначала сохраните текущую несохранённую сессию, затем переключайтесь.", false),
+        ("Codex is running. Close it or allow the app to close it.", "Codex запущен. Закройте его или разрешите приложению закрыть его.", false),
+        ("Current session is not saved yet.", "Текущая сессия ещё не сохранена.", false),
+        ("Current Claude session is not saved yet.", "Текущая сессия Claude ещё не сохранена.", false),
+        ("Current Antigravity session is not saved yet.", "Текущая сессия Antigravity IDE ещё не сохранена.", false),
+        ("Another switch operation is already in progress.", "Уже выполняется другое переключение.", false),
+        ("Another Claude switch is already in progress.", "Уже выполняется переключение Claude.", false),
+        ("Another Antigravity switch is already in progress.", "Уже выполняется переключение Antigravity IDE.", false),
+        ("Claude session switched.", "Сессия Claude переключена.", false),
+        ("Antigravity session switched.", "Сессия Antigravity IDE переключена.", false),
+        ("Activated account ", "Активирован аккаунт ", true),
+        ("Failed to switch account: ", "Не удалось переключить аккаунт: ", true),
+        ("Failed to switch Claude. Original session restored: ", "Не удалось переключить Claude. Исходная сессия восстановлена: ", true),
+        ("Failed to switch Antigravity. Original session restored: ", "Не удалось переключить Antigravity IDE. Исходная сессия восстановлена: ", true),
+        ("Encrypted session data is corrupted or from another user context. Click 'Repair session' or sign in again.",
+            "Зашифрованные данные сессии повреждены или сохранены другой учётной записью Windows. Нажмите «Починить сессию» или войдите заново.", false),
+        ("Saved session does not belong to account ", "Сохранённая сессия не принадлежит аккаунту ", true),
+        ("Claude processes did not terminate completely. Switch cancelled before modifying files.",
+            "Процессы Claude не завершились полностью. Переключение отменено, файлы не изменены.", false),
+        ("Current auth.json was not found. Please sign in to Codex first.", "Файл auth.json не найден. Сначала войдите в Codex.", false),
+        ("Profile not found.", "Профиль не найден.", false),
+        ("Latest backup was restored.", "Последняя резервная копия восстановлена.", false),
+        ("No backups available.", "Резервных копий нет.", false),
+    ];
+
+    public static string SwitchMessage(string? message)
+    {
+        if (IsEnglish || string.IsNullOrWhiteSpace(message)) return message ?? "";
+        foreach (var (en, ru, prefix) in SwitchMessages)
+        {
+            if (prefix ? message.StartsWith(en, StringComparison.Ordinal) : message == en)
+                return ru + message[en.Length..]
+                    .Replace(". Click 'Repair session' or sign in again.", ". Нажмите «Починить сессию» или войдите заново.");
+        }
+        return message;
+    }
+
+    public static string UsageMessage(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return message ?? "";
+        foreach (var (ru, en, prefix) in UsageMessages)
+        {
+            var (from, to) = IsEnglish ? (ru, en) : (en, ru);
+            if (prefix ? message.StartsWith(from, StringComparison.Ordinal) : message == from)
+                return to + message[from.Length..];
+        }
+        return message;
     }
 
     public static void Apply(string language)

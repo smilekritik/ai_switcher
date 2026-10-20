@@ -84,6 +84,18 @@ public sealed class HistoryRowViewModel(HistoryEntry entry, bool english)
 
         var msg = rawMessage.Trim();
 
+        // Reset entries are written in English by the refresh service.
+        if (eventType is "free_reset" or "reset_credit")
+        {
+            if (english) return msg;
+            return msg.Replace("saved reset redeemed", "использован сохранённый ресет")
+                .Replace("saved reset redeem", "активация сохранённого ресета")
+                .Replace("unscheduled reset", "внеплановый ресет")
+                .Replace("saved resets available", "доступно сохранённых ресетов")
+                .Replace("(hourly ", "(5ч ").Replace("(five_hour ", "(5ч ")
+                .Replace("(weekly ", "(неделя ").Replace("(seven_day ", "(неделя ");
+        }
+
         // 1. Auto-Failover
         if (msg.StartsWith("Auto-Failover:", StringComparison.OrdinalIgnoreCase) || msg.StartsWith("Автосмена:", StringComparison.OrdinalIgnoreCase))
         {

@@ -893,7 +893,7 @@
                                         <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding ProviderAllText}" IsChecked="{Binding IsProviderAll, Mode=OneWay}" Click="StatsProviderAll_Click"/>
                                         <RadioButton Style="{StaticResource SegmentedTabPill}" Content="Codex" IsChecked="{Binding IsProviderCodex, Mode=OneWay}" Click="StatsProviderCodex_Click"/>
                                         <RadioButton Style="{StaticResource SegmentedTabPill}" Content="Claude" IsChecked="{Binding IsProviderClaude, Mode=OneWay}" Click="StatsProviderClaude_Click"/>
-                                        <RadioButton Style="{StaticResource SegmentedTabPill}" Content="Antigravity" IsChecked="{Binding IsProviderAntigravity, Mode=OneWay}" Click="StatsProviderAntigravity_Click"/>
+                                        <RadioButton Style="{StaticResource SegmentedTabPill}" Content="Antigravity IDE" IsChecked="{Binding IsProviderAntigravity, Mode=OneWay}" Click="StatsProviderAntigravity_Click"/>
                                     </StackPanel>
                                 </Border>
                             </WrapPanel>

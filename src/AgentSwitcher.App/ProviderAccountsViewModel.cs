@@ -734,7 +734,7 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
                 }
                 if (row.Profile.Provider == AccountProvider.Codex)
                 {
-                    await _usageRefresh.RefreshAllAsync();
+                    await Task.Run(() => _usageRefresh.RefreshAllAsync());
                     if (launchAfterSwitch)
                     {
                         ((IProgress<SwitchProgress>)progress).Report(new SwitchProgress(SwitchPhase.LaunchingProcesses, AccountProvider.Codex));
@@ -743,13 +743,11 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
                 }
                 await ReloadProfilesAsync();
                 if (_onHistoryUpdated is not null) await _onHistoryUpdated();
-                _ = CheckLiveMismatchAsync();
             }
             else
             {
-                _setStatusMessage?.Invoke(result.Message);
+                _setStatusMessage?.Invoke(L10n.SwitchMessage(result.Message));
                 await ReloadProfilesAsync();
-                _ = CheckLiveMismatchAsync();
             }
             return result;
         }
@@ -1285,7 +1283,7 @@ public sealed partial class AccountRowViewModel(
             !Profile.IsAppQuotaGroupHidden(group.Key)))
         .ToArray();
     public bool HasAppQuotaVisibilityOptions => AppQuotaVisibilityOptions.Count > 0;
-    public string UsageState => usage is null ? T("Лимиты ещё не загружены", "Usage has not been loaded yet") : usage.Windows.Count == 0 ? usage.Message : "";
+    public string UsageState => usage is null ? T("Лимиты ещё не загружены", "Usage has not been loaded yet") : usage.Windows.Count == 0 ? L10n.UsageMessage(usage.Message) : "";
     public string TrayUsageText => RequiresLogin
         ? T("требуется вход", "sign-in required")
         : Quotas.Count == 0
