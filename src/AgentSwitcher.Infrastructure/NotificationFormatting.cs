@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text;
 using AgentSwitcher.Core;
 
@@ -36,6 +37,7 @@ public static class NotificationMessageFormatter
 {
     public static NotificationCard Build(NotificationEvent value, bool english)
     {
+        if (NotificationResetMerger.TryReadParts(value, out var parts)) return BuildCombinedReset(value, parts, english);
         string T(string ru, string en) => english ? en : ru;
         var window = WindowLabel(value.WindowKind, english);
         var fields = new List<NotificationField>();
@@ -148,6 +150,35 @@ public static class NotificationMessageFormatter
             if (value.PreviousPercent is not null || value.CurrentPercent is not null)
                 fields.Add(new(T("Остаток", "Remaining"), $"{Percent(value.PreviousPercent)} → {Percent(value.CurrentPercent)}"));
         }
+    }
+
+    // Several windows of one account reset in the same refresh: one card, a line per window.
+    private static NotificationCard BuildCombinedReset(NotificationEvent value, IReadOnlyList<ResetPart> parts, bool english)
+    {
+        string T(string ru, string en) => english ? en : ru;
+        var free = parts.Where(x => x.Type.IsUnscheduledReset()).ToList();
+        var creditUsed = free.Any(x => x.CreditUsed);
+        var title = free.Count == parts.Count
+            ? (creditUsed ? T("Использован сохранённый ресет", "Saved reset redeemed") : T("Внеплановый ресет (бесплатно)", "Unscheduled reset (free)"))
+            : free.Count > 0
+                ? T("Ресет лимитов — есть бесплатный", "Limits reset — including a free one")
+                : T("Плановый ресет лимитов", "Scheduled reset");
+        var fields = parts
+            .OrderBy(x => x.Type is NotificationEventType.UnscheduledReset or NotificationEventType.ScheduledReset ? 0 : 1)
+            .Select(part =>
+            {
+                var label = WindowLabel(part.Kind, english);
+                var change = $"{Percent(part.Before)} → {Percent(part.After)}";
+                var how = part.Type.IsUnscheduledReset()
+                    ? (part.AnnouncedReset is { } announced
+                        ? T($"бесплатно, на {FormatSpan(announced - value.OccurredAt, english)} раньше", $"free, {FormatSpan(announced - value.OccurredAt, english)} early")
+                        : T("бесплатно", "free"))
+                    : T("по расписанию", "on schedule");
+                return new NotificationField(label.Length > 0 ? label : T("Лимит", "Quota"), $"{change} · {how}");
+            })
+            .ToList();
+        return new NotificationCard(free.Count > 0 ? "🎁" : "🔄", title, ProviderDisplay.Name(value.Provider), Clean(value.ProfileName), fields, "",
+            free.Count > 0 ? NotificationTone.Gift : NotificationTone.Info);
     }
 
     // Plain-text form for tray pop-ups and channels without rich formatting.
@@ -387,4 +418,69 @@ public static class DiscordEmbeds
     }
 
     private static string Limit(string value, int max) => value.Length <= max ? value : value[..(max - 1)] + "…";
+}
+
+public sealed record ResetPart(NotificationEventType Type, string Kind, double? Before, double? After, DateTimeOffset? AnnouncedReset, bool CreditUsed);
+
+// Reset events are detected per window (so 5-hour and weekly can be enabled separately), but a
+// provider resetting several windows at once should arrive as one message. After the per-channel
+// filter, resets of the same account from the same refresh are merged into a single event whose
+// Detail carries the parts.
+public static class NotificationResetMerger
+{
+    private const string Prefix = "resets:";
+
+    public static IReadOnlyList<NotificationEvent> Merge(IReadOnlyList<NotificationEvent> events)
+    {
+        var result = new List<NotificationEvent>();
+        var handled = new HashSet<NotificationEvent>();
+        foreach (var evt in events)
+        {
+            if (handled.Contains(evt)) continue;
+            if (!IsReset(evt))
+            {
+                result.Add(evt);
+                continue;
+            }
+            var group = events.Where(x => IsReset(x) && x.ProfileId == evt.ProfileId && x.OccurredAt == evt.OccurredAt).ToList();
+            foreach (var item in group) handled.Add(item);
+            if (group.Count == 1)
+            {
+                result.Add(evt);
+                continue;
+            }
+            // The most notable part decides the type: free before scheduled, weekly before 5-hour.
+            var primary = group.OrderBy(Rank).First();
+            var parts = group.Select(x => new ResetPart(x.Type, x.Detail.Split(';')[0], x.PreviousPercent, x.CurrentPercent,
+                x.Type.IsUnscheduledReset() ? x.ResetAt : null, x.Detail.Contains("credit-used", StringComparison.Ordinal))).ToList();
+            result.Add(primary with
+            {
+                DedupeKey = string.Join("+", group.Select(x => x.DedupeKey).OrderBy(x => x, StringComparer.Ordinal)),
+                Detail = Prefix + JsonSerializer.Serialize(parts)
+            });
+        }
+        return result;
+    }
+
+    public static bool TryReadParts(NotificationEvent evt, out IReadOnlyList<ResetPart> parts)
+    {
+        parts = [];
+        if (!evt.Detail.StartsWith(Prefix, StringComparison.Ordinal)) return false;
+        try
+        {
+            parts = JsonSerializer.Deserialize<List<ResetPart>>(evt.Detail[Prefix.Length..]) ?? [];
+            return parts.Count > 0;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static bool IsReset(NotificationEvent evt) => evt.Type.IsUnscheduledReset() || evt.Type.IsScheduledReset();
+
+    private static int Rank(NotificationEvent evt) => evt.Type switch
+    {
+        NotificationEventType.UnscheduledResetWeekly => 0,
+        NotificationEventType.UnscheduledReset => 1,
+        NotificationEventType.ScheduledResetWeekly => 2,
+        _ => 3
+    };
 }

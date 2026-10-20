@@ -118,6 +118,28 @@ public sealed class ResetDetectionAndUsageParsingTests
     }
 
     [Fact]
+    public void ResetsOfOneRefresh_AreSentAsOneMessage()
+    {
+        var detector = new NotificationEventDetector();
+        var profile = Profile();
+        var previous = new UsageSnapshot(profile.Id, [Window(40, Now.AddHours(2), "hourly", 18000), Window(13, Now.AddDays(4))], Now.AddMinutes(-5), true, "");
+        var current = new UsageSnapshot(profile.Id, [Window(100, Now.AddHours(5), "hourly", 18000), Window(100, Now.AddDays(7))], Now, true, "");
+        detector.Detect(new UsageRefreshResult(profile, previous, previous, AccountStatus.Active, AccountStatus.Active));
+        var events = detector.Detect(new UsageRefreshResult(profile, previous, current, AccountStatus.Active, AccountStatus.Active));
+
+        var merged = Assert.Single(NotificationResetMerger.Merge(events));
+        Assert.Equal(NotificationEventType.UnscheduledResetWeekly, merged.Type);
+        var text = NotificationMessageFormatter.Format(merged, english: false, 4096);
+        Assert.Contains("Внеплановый ресет (бесплатно)", text);
+        Assert.Contains("5ч: 40% → 100% · бесплатно", text);
+        Assert.Contains("Неделя: 13% → 100% · бесплатно", text);
+
+        // A channel with only the 5h option on gets just that window, as a normal single message.
+        var onlyShort = NotificationResetMerger.Merge(events.Where(x => x.Type == NotificationEventType.UnscheduledReset).ToList());
+        Assert.Contains("Внеплановый ресет 5ч", NotificationMessageFormatter.Format(Assert.Single(onlyShort), english: false, 4096));
+    }
+
+    [Fact]
     public void Detector_ScheduledWeeklyReset_IsItsOwnEvent()
     {
         var detector = new NotificationEventDetector();

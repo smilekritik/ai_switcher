@@ -83,7 +83,7 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(() =>
         {
-            var shown = events.Where(x => _viewModel.Notifications.IsDesktopEnabled(x.Type)).ToList();
+            var shown = NotificationResetMerger.Merge(events.Where(x => _viewModel.Notifications.IsDesktopEnabled(x.Type)).ToList());
             if (shown.Count == 0) return;
             // Free resets matter most; show the most important one when several arrive at once.
             var top = shown.OrderBy(x => x.Type switch

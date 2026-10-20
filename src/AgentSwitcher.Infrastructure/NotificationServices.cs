@@ -445,7 +445,8 @@ public sealed class NotificationDispatcher(
             foreach (var settings in await settingsRepository.GetAllAsync(cancellationToken))
             {
                 if (!IsConfigured(settings)) continue;
-                foreach (var notification in allowed.Where(x => settings.EnabledEvents.HasFlag(x.Type)))
+                // Resets of one account from the same refresh go out as one message.
+                foreach (var notification in NotificationResetMerger.Merge(allowed.Where(x => settings.EnabledEvents.HasFlag(x.Type)).ToList()))
                 {
                     var isCritical = QuietHoursHelper.IsCriticalEvent(notification.Type);
                     var isPersistent = QuietHoursHelper.IsPersistentCondition(notification.Type);
