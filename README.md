@@ -8,7 +8,7 @@
 [![Built with .NET 8 and WPF](https://img.shields.io/badge/.NET%208-WPF-512BD4)](#build-from-source)
 [![License](https://img.shields.io/badge/license-MIT-2EA043)](LICENSE)
 
-[Download](#download) · [Quick start](#quick-start) · [Features](#features) · [Move to another PC](#move-to-another-pc) · [Build from source](#build-from-source) · [Русский](README.ru.md)
+[Download](#download) · [Quick start](#quick-start) · [Features](#features) · [Notifications](#notifications) · [Move to another PC](#move-to-another-pc) · [Build from source](#build-from-source) · [Русский](README.ru.md)
 
 </div>
 
@@ -53,11 +53,32 @@ Double-click the tray icon to reopen the window. **Quit** in the tray menu alway
 | Automate switching | **Settings → Automation** controls background refresh and Auto-Failover. Auto-Failover is off by default. Keep automatic refresh enabled if you use it. |
 | Connect a gateway | **API gateways** manages OpenAI- and Anthropic-compatible connections. Balance reporting depends on the configured endpoint. |
 
-### Notifications
+## Notifications
 
-Open **Settings → Notifications** to configure desktop, Telegram or Discord alerts. For Telegram, enter your BotFather token and click **Test**. Under **Access to this PC**, choose **Create code** and send the displayed `/join` command to your bot in a private chat. Each invite works once.
+Open **Settings → Notifications**. Leave Agent Switcher running in the tray and enable automatic refresh under **Settings → Automation**. The refresh interval determines how soon the app detects a quota change.
 
-Use `/limits` to see the latest readings and `/settings` to choose accounts, events and scheduled reports. Only invite people who should see this information. The bot works while Agent Switcher is running, including in the tray.
+| Channel | What you can receive |
+| --- | --- |
+| Windows tray | Scheduled and unexpected five-hour or weekly resets, plus new saved resets for Codex |
+| Telegram and Discord | Low, exhausted or restored quota, resets, sign-in issues, account switches, Auto-Failover, API budget changes and scheduled reports |
+
+### Telegram
+
+1. Create a bot with [@BotFather](https://t.me/BotFather). Paste the **Bot token** into the Telegram tab and click **Test**. You can leave **Chat ID** blank to connect by invitation.
+2. Under **Access to this PC**, click **Create code**. Send the displayed `/join` command to your bot in a private chat. Each code works once and expires in 10 minutes.
+3. Send `/limits` for the latest readings. Use `/settings` to choose which accounts to follow, which events to receive and how often to get a report.
+
+Create a separate code for each person. Use **Revoke access** to disconnect someone. Only invite people who should see your account and quota information.
+
+### Discord
+
+1. Open **Settings → Notifications → Discord** and choose a delivery mode.
+   - **Webhook (recommended)** — in the target channel, open **Edit Channel → Integrations → Webhooks**, create a webhook and paste its URL into **Webhook URL**.
+   - **Bot (token + Channel ID)** — enter the bot token and destination channel ID. The bot needs **View Channel**, **Send Messages** and **Embed Links** in that channel.
+2. Click **Test** and check the destination channel for a test message.
+3. Check that **Enable message delivery** is on. Choose **Messages to send** and, if you want regular summaries, set **Status report interval**.
+
+**Quiet hours** use your PC's local time. You can let critical alerts through, such as a sign-in request or a limit reaching 0%. Keep bot tokens and webhook URLs private.
 
 ## Move to another PC
 
