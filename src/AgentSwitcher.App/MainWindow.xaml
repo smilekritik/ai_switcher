@@ -1,0 +1,1559 @@
+<Window x:Class="AgentSwitcher.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Name="RootWindow" Title="Agent Switcher" Icon="Assets/AgentSwitcher.ico" Width="1120" Height="760" MinWidth="920" MinHeight="620"
+        WindowStartupLocation="CenterScreen" AutomationProperties.Name="Agent Switcher">
+    <Window.Resources>
+        <!-- Quota Window template -->
+        <DataTemplate x:Key="QuotaWindowTemplate">
+            <StackPanel Margin="0,0,10,0" MinWidth="0" HorizontalAlignment="Stretch" ToolTip="{Binding TooltipText}" AutomationProperties.Name="{Binding AccessibleText}">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="&#xE823;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Margin="0,0,5,0" Style="{StaticResource QuotaLabel}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding Label}" FontWeight="SemiBold" Style="{StaticResource QuotaLabel}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    <Border Style="{StaticResource CachedFreshnessBadge}" Visibility="{Binding IsCached, Converter={StaticResource BoolToVisibility}}" ToolTip="{Binding FreshnessTooltip}">
+                        <TextBlock Text="&#xE81C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="9" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center"/>
+                    </Border>
+                    <Border Style="{StaticResource ManualFreshnessBadge}" Visibility="{Binding IsManual, Converter={StaticResource BoolToVisibility}}" ToolTip="{Binding FreshnessTooltip}">
+                        <TextBlock Text="&#xE70F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="9" Foreground="{DynamicResource FocusBrush}" VerticalAlignment="Center"/>
+                    </Border>
+                </StackPanel>
+                <DockPanel Margin="0,5,0,0">
+                    <TextBlock Text="{Binding RemainingText}" FontSize="11" FontWeight="{Binding QuotaTextWeight}" Style="{StaticResource QuotaLabel}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding ForecastText}" FontSize="11" FontWeight="SemiBold" Style="{StaticResource ForecastLabel}" Margin="7,0,0,0" TextTrimming="CharacterEllipsis" Visibility="{Binding HasForecast, Converter={StaticResource BoolToVisibility}}" ToolTip="{Binding ForecastTooltip}"/>
+                </DockPanel>
+                <ProgressBar Value="{Binding Progress, Mode=OneWay}" Foreground="{Binding ProgressColor}" Height="4" Margin="0,5,0,0" AutomationProperties.Name="{Binding AccessibleText}"/>
+                <TextBlock Text="{Binding ResetText}" Style="{StaticResource Caption}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- Account Card template -->
+        <DataTemplate x:Key="AccountCardTemplate">
+            <Border x:Name="AccountCard" Style="{StaticResource AccountCardBorder}">
+                <Grid x:Name="DetailedCard">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" MinWidth="220" MaxWidth="300" SharedSizeGroup="AccountIdentity"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto" SharedSizeGroup="AccountActions"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Grid Margin="0,0,16,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="44"/>
+                            <ColumnDefinition/>
+                        </Grid.ColumnDefinitions>
+                        <Grid Width="34" Height="34" VerticalAlignment="Top">
+                            <Ellipse Fill="{Binding AvatarColor}"/>
+                            <Grid>
+                                <TextBlock Text="{Binding Initials}" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource AvatarTextBrush}" FontWeight="SemiBold" FontSize="11"/>
+                                <Ellipse Visibility="{Binding HasAvatar, Converter={StaticResource BoolToVisibility}}">
+                                    <Ellipse.Fill>
+                                        <ImageBrush ImageSource="{Binding AvatarPath}" Stretch="UniformToFill"/>
+                                    </Ellipse.Fill>
+                                </Ellipse>
+                            </Grid>
+                        </Grid>
+                        <Grid Grid.Column="1">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Height="20" FontSize="10"
+                                        Padding="6,0" Margin="6,0,0,0" Background="Transparent" BorderBrush="{DynamicResource SoftBorderBrush}"
+                                        Foreground="{DynamicResource MutedTextBrush}" Content="{Binding ResetCreditsText}"
+                                        Visibility="{Binding HasResetCredits, Converter={StaticResource BoolToVisibility}}"
+                                        Click="RedeemResetCredit_Click" ToolTip="{Binding RedeemResetTooltip}" AutomationProperties.Name="{Binding RedeemResetText}"/>
+                                <TextBlock Text="{Binding Profile.DisplayName}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Profile.DisplayName}"/>
+                            </DockPanel>
+                            <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,4,0,0">
+                                <Border Style="{StaticResource AccountStatusBadge}" Margin="0,0,5,2" ToolTip="{Binding StatusTooltip}" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding StatusIcon}" Style="{StaticResource StatusLabel}" FontSize="10" Margin="0,0,4,0"/>
+                                        <TextBlock Text="{Binding StatusText}" Style="{StaticResource StatusLabel}" FontSize="10"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{DynamicResource PlanBadge}" BorderThickness="1" CornerRadius="{StaticResource BadgeRadius}" Padding="5,1.5" Margin="0,0,5,2" VerticalAlignment="Center" Visibility="{Binding HasPlanType, Converter={StaticResource BoolToVisibility}}" ToolTip="{Binding SubscriptionText}">
+                                    <TextBlock Text="{Binding PlanBadgeText}" Style="{DynamicResource PlanBadgeLabel}" FontSize="10" FontWeight="{Binding SubscriptionWeight}"/>
+                                </Border>
+                                <Border Background="{DynamicResource SuccessBadgeBrush}" BorderBrush="{DynamicResource SuccessBrush}" BorderThickness="1" CornerRadius="{StaticResource BadgeRadius}" Padding="6,2" Margin="0,0,0,2" VerticalAlignment="Center" Visibility="{Binding IsRecommended, Converter={StaticResource BoolToVisibility}}" ToolTip="{Binding RecommendationExplanation}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="★" Foreground="{DynamicResource SuccessBrush}" FontSize="10" Margin="0,0,4,0"/>
+                                        <TextBlock Text="{Binding RecommendedBadgeText}" Foreground="{DynamicResource SuccessBrush}" FontSize="10" FontWeight="SemiBold"/>
+                                    </StackPanel>
+                                </Border>
+                            </WrapPanel>
+                            <TextBlock Grid.Row="2" Text="{Binding EmailText}" Style="{StaticResource Caption}" Margin="0,2,0,0" Visibility="{Binding HasEmail, Converter={StaticResource BoolToVisibility}}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Grid.Row="3" Text="{Binding SubscriptionRemaining}" ToolTip="{Binding SubscriptionDetails}" Style="{StaticResource Caption}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                        </Grid>
+                    </Grid>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <ItemsControl ItemsSource="{Binding Quotas}" ItemTemplate="{StaticResource QuotaWindowTemplate}" Visibility="{Binding ShowQuotas, Converter={StaticResource BoolToVisibility}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Rows="1"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemContainerStyle>
+                                <Style TargetType="ContentPresenter">
+                                    <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                </Style>
+                            </ItemsControl.ItemContainerStyle>
+                        </ItemsControl>
+
+                        <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="6" Padding="14,10" Margin="0,0,16,0" VerticalAlignment="Center" Visibility="{Binding RequiresLogin, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource DangerBrush}" FontSize="16" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource SignInRequired}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource DangerBrush}"/>
+                                    <TextBlock Text="{Binding RequiresLoginMessage}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="6" Padding="12,9" Margin="0,0,16,0" VerticalAlignment="Center" Visibility="{Binding ShowNoQuotas, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource QuotaData}" FontWeight="SemiBold" FontSize="11"/>
+                                <TextBlock Text="{Binding UsageState}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="6" Padding="12,9" Margin="0,8,16,0" VerticalAlignment="Center" HorizontalAlignment="Stretch" Visibility="{Binding ShowAntigravityOpenIde, Converter={StaticResource BoolToVisibility}}">
+                            <DockPanel LastChildFill="True">
+                                <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="14" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Height="30" Padding="14,0" Margin="12,0,0,0" VerticalAlignment="Center" Content="{Binding AntigravityOpenIdeButton}" Click="OpenAntigravityIde_Click" Visibility="{Binding ShowAntigravityOpenIdeButton, Converter={StaticResource BoolToVisibility}}"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding AntigravityOpenIdeTitle}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource TextBrush}"/>
+                                    <TextBlock Text="{Binding AntigravityOpenIdeMessage}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Style="{StaticResource SecondaryButton}" Height="36" Padding="12,0" Content="{Binding RepairButtonText}" Click="RepairSession_Click" Visibility="{Binding CanRepair, Converter={StaticResource BoolToVisibility}}" Foreground="{DynamicResource SuccessBrush}" BorderBrush="{DynamicResource SuccessBrush}" Margin="0,0,6,0" ToolTip="{Binding RepairButtonText}" AutomationProperties.Name="{Binding RepairButtonText}"/>
+                        <Button Height="36" Padding="12,0" Content="{Binding SwitchButtonText}" Click="Switch_Click" IsEnabled="{Binding CanSwitch}" AutomationProperties.Name="{Binding SwitchButtonText}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsCurrentlyUsed}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding CanRepair}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Style="{StaticResource IconButton}" Height="36" Width="36" Content="⋮" FontSize="18" Margin="4,0,0,0" Click="More_Click" ToolTip="{DynamicResource MoreActions}" AutomationProperties.Name="{DynamicResource MoreActions}">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="{DynamicResource RefreshUsage}" Click="RefreshOne_Click"/>
+                                    <MenuItem Header="{Binding OpenSeparateText}" Click="OpenSeparateCodex_Click" Visibility="{Binding IsCodex, Converter={StaticResource BoolToVisibility}}"/>
+                                    <Separator/>
+                                    <MenuItem Header="{DynamicResource Rename}" Click="Rename_Click"/>
+                                    <MenuItem Header="{DynamicResource ManualUsage}" Click="ManualUsage_Click"/>
+                                    <MenuItem Header="{Binding TogglePauseText}" ToolTip="{Binding TogglePauseTooltip}" Click="Pause_Click"/>
+                                    <MenuItem Header="{Binding AutoFailoverExclusionText}" Click="ToggleAutoFailoverExclusion_Click"/>
+                                    <Separator/>
+                                    <MenuItem Header="{Binding TrayQuotaVisibilityText}" ItemsSource="{Binding TrayQuotaVisibilityOptions}" Visibility="{Binding HasTrayQuotaVisibilityOptions, Converter={StaticResource BoolToVisibility}}">
+                                        <MenuItem.ItemContainerStyle>
+                                            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                <Setter Property="Header" Value="{Binding Label}"/>
+                                                <Setter Property="IsCheckable" Value="True"/>
+                                                <Setter Property="IsChecked" Value="{Binding IsVisible, Mode=OneWay}"/>
+                                                <EventSetter Event="Click" Handler="ToggleTrayQuotaVisibility_Click"/>
+                                            </Style>
+                                        </MenuItem.ItemContainerStyle>
+                                    </MenuItem>
+                                    <MenuItem Header="{Binding AppQuotaVisibilityText}" ItemsSource="{Binding AppQuotaVisibilityOptions}" Visibility="{Binding HasAppQuotaVisibilityOptions, Converter={StaticResource BoolToVisibility}}">
+                                        <MenuItem.ItemContainerStyle>
+                                            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                <Setter Property="Header" Value="{Binding Label}"/>
+                                                <Setter Property="IsCheckable" Value="True"/>
+                                                <Setter Property="IsChecked" Value="{Binding IsVisible, Mode=OneWay}"/>
+                                                <EventSetter Event="Click" Handler="ToggleAppQuotaVisibility_Click"/>
+                                            </Style>
+                                        </MenuItem.ItemContainerStyle>
+                                    </MenuItem>
+                                    <MenuItem Header="{DynamicResource ExportAccount}" Click="ExportSingleAccount_Click"/>
+                                    <Separator/>
+                                    <MenuItem Header="{Binding DeleteCompletelyText}" Foreground="{DynamicResource DangerBrush}" Click="Delete_Click"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+    <Grid Background="{DynamicResource WindowBrush}">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="220"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+
+        <!-- Sidebar Navigation -->
+        <Border Grid.Column="0" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0" Padding="14,18">
+            <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="18"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="{DynamicResource AccentBrush}" CornerRadius="6" Width="26" Height="26" Margin="0,0,10,0">
+                        <TextBlock Text="⚡" Foreground="White" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="Agent Switcher" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <Separator Grid.Row="1" Background="{DynamicResource SoftBorderBrush}" Margin="0,4"/>
+                <StackPanel Grid.Row="2">
+                    <Button x:Name="CodexNavButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left" Click="CodexNav_Click" AutomationProperties.Name="{DynamicResource NavCodex}">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18" Margin="0,0,10,0">
+                                <Path Fill="{DynamicResource TextBrush}" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M9.205,8.658V6.398C9.205,6.208 9.277,6.065 9.443,5.97L13.986,3.354C14.605,2.997 15.342,2.831 16.103,2.831C18.957,2.831 20.765,5.043 20.765,7.397C20.765,7.564 20.765,7.754 20.741,7.944L16.031,5.185A0.797,0.797 0 0 0 15.175,5.185L9.205,8.658M19.814,17.458V12.06C19.814,11.727 19.671,11.49 19.385,11.323L13.415,7.85L15.365,6.732A0.433,0.433 0 0 1 15.841,6.732L20.384,9.349C21.693,10.109 22.573,11.727 22.573,13.298C22.573,15.106 21.503,16.771 19.814,17.461M7.802,12.703L5.852,11.561C5.685,11.466 5.613,11.323 5.613,11.133V5.899C5.613,3.354 7.563,1.427 10.204,1.427C11.204,1.427 12.131,1.76 12.916,2.355L8.23,5.067C7.945,5.233 7.802,5.471 7.802,5.804V12.703M12,15.128L9.205,13.558V10.228L12,8.658L14.795,10.228V13.558L12,15.128M13.796,22.358C12.796,22.358 11.869,22.026 11.084,21.431L15.77,18.719C16.055,18.553 16.198,18.315 16.198,17.982V11.084L18.172,12.226C18.339,12.321 18.41,12.464 18.41,12.654V17.887C18.41,20.432 16.436,22.359 13.796,22.359M8.159,17.055L3.615,14.438C2.307,13.677 1.427,12.06 1.427,10.49A4.482,4.482 0 0 1 4.21,6.327V11.75C4.21,12.083 4.353,12.321 4.638,12.488L10.585,15.937L8.635,17.055A0.432,0.432 0 0 1 8.159,17.055M7.897,20.955C5.209,20.955 3.235,18.934 3.235,16.436C3.235,16.246 3.259,16.056 3.282,15.866L7.968,18.576C8.254,18.743 8.539,18.743 8.824,18.576L14.794,15.128V17.388C14.794,17.578 14.724,17.721 14.557,17.816L10.014,20.432C9.395,20.789 8.658,20.955 7.897,20.955"/>
+                            </Grid>
+                            <TextBlock Text="{DynamicResource NavCodex}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ClaudeNavButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left" Margin="0,4,0,0" Click="ClaudeNav_Click" AutomationProperties.Name="{DynamicResource NavClaude}">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18" Margin="0,0,10,0">
+                                <Path Fill="#D97757" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M20.998,10.949H24V14.051H21V17.079H19.513V20H18V17.079H16.513V20H15V17.079H9V20H7.488V17.079H6V20H4.487V17.079H3V14.05H0V10.95H3V5H20.998V10.949M6,10.949H7.488V8.102H6V10.949M16.51,10.949H18V8.102H16.51V10.949Z"/>
+                            </Grid>
+                            <TextBlock Text="{DynamicResource NavClaude}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="AntigravityNavButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left" Margin="0,4,0,0" Click="AntigravityNav_Click" AutomationProperties.Name="{DynamicResource NavAntigravity}">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18" Margin="0,0,10,0">
+                                <Path Fill="#4285F4" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M12,2L14.4,9.6L22,12L14.4,14.4L12,22L9.6,14.4L2,12L9.6,9.6L12,2Z"/>
+                            </Grid>
+                            <TextBlock Text="{DynamicResource NavAntigravity}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ApiNavButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left" Margin="0,4,0,0" Click="ApiNav_Click" AutomationProperties.Name="{Binding ApiConnectionsVm.ApiTitle}">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18" Margin="0,0,10,0">
+                                <TextBlock Text="&#xE968;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/>
+                            </Grid>
+                            <TextBlock Text="{Binding ApiConnectionsVm.ApiTitle}"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel Grid.Row="4">
+                    <Button x:Name="UpdateButton" Visibility="Collapsed" Style="{StaticResource SecondaryButton}"
+                            Height="Auto" Padding="10,8" Margin="0,0,0,8" Click="OpenRelease_Click"
+                            ToolTip="{DynamicResource OpenRelease}" AutomationProperties.Name="{DynamicResource UpdateAvailable}">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource UpdateAvailable}" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}"/>
+                            <TextBlock x:Name="UpdateVersions" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="AnalyticsNavButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left" Margin="0,0,0,4" Click="AnalyticsNav_Click" AutomationProperties.Name="{Binding Analytics.AnalyticsText}">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18" Margin="0,0,10,0">
+                                <TextBlock Text="&#xE9D2;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/>
+                            </Grid>
+                            <TextBlock Text="{Binding Analytics.AnalyticsText}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="StatisticsNavButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left" Margin="0,0,0,4" Click="StatisticsNav_Click" AutomationProperties.Name="{Binding Statistics.StatisticsText}">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18" Margin="0,0,10,0">
+                                <TextBlock Text="&#xE9F5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/>
+                            </Grid>
+                            <TextBlock Text="{Binding Statistics.StatisticsText}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="SettingsNavButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left" Click="SettingsNav_Click" AutomationProperties.Name="{Binding GeneralSettings.SettingsText}">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18" Margin="0,0,10,0">
+                                <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/>
+                            </Grid>
+                            <TextBlock Text="{Binding GeneralSettings.SettingsText}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavButton}" HorizontalContentAlignment="Left" Margin="0,4,0,0" Click="About_Click" AutomationProperties.Name="{Binding GeneralSettings.AboutText}">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18" Margin="0,0,10,0">
+                                <TextBlock Text="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/>
+                            </Grid>
+                            <TextBlock Text="{Binding GeneralSettings.AboutText}"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Column="1" Background="{DynamicResource SurfaceBrush}">
+            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="36"/></Grid.RowDefinitions>
+
+            <!-- Accounts Page -->
+            <Grid Grid.Row="0" Margin="{StaticResource PagePadding}" Visibility="{Binding ShowAccounts, Converter={StaticResource BoolToVisibility}}">
+                <Grid DataContext="{Binding ProviderAccounts}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="16"/><RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto" MinWidth="210"/></Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="{Binding PageTitle}" Style="{StaticResource PageTitle}" VerticalAlignment="Center"/>
+                        <WrapPanel Margin="0,12,0,0">
+                            <Button Style="{StaticResource AccountPrimaryActionButton}" Click="AddAccount_Click" Content="{Binding AddAccountText}" AutomationProperties.Name="{Binding AddAccountText}" Visibility="{Binding ShowLiveMismatchBanner, Converter={StaticResource InverseBoolean}, Mode=OneWay, FallbackValue=Visible}"/>
+                            <Button Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="Refresh_Click" Content="{Binding RefreshText}" AutomationProperties.Name="{DynamicResource RefreshUsage}"/>
+                            <Button Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="OfficialApi_Click" Content="{Binding OfficialApiText}" Visibility="{Binding ShowOfficialApi, Converter={StaticResource BoolToVisibility}}"/>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding OfficialApiUsageText}" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="{Binding ShowOfficialApi, Converter={StaticResource BoolToVisibility}}"/>
+                    </StackPanel>
+                    <Border Grid.Column="1" Style="{StaticResource Card}" Padding="14,11" VerticalAlignment="Top">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="●" Foreground="{DynamicResource SuccessBrush}" Margin="0,0,8,0"/>
+                                <TextBlock Text="{Binding ProviderStatus}" FontWeight="SemiBold"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding AutoFailoverStatusText}" Style="{StaticResource FailoverLabel}" Margin="18,3,0,0" ToolTip="{Binding AutoFailoverStatusTooltip}"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Border Grid.Row="1" Margin="0,14,0,0" Background="{DynamicResource RowBrush}" BorderBrush="{DynamicResource FocusBrush}" BorderThickness="1" CornerRadius="{StaticResource CardRadius}" Padding="14,12" Visibility="{Binding ShowLiveMismatchBanner, Converter={StaticResource BoolToVisibility}}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <DockPanel Grid.Row="0" Grid.Column="0" LastChildFill="True">
+                            <Border Background="{DynamicResource ControlBrush}" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="1" CornerRadius="16" Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource FocusBrush}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding LiveMismatch.MismatchTitle}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource TextBrush}"/>
+                                    <Border Background="{DynamicResource WindowBrush}" CornerRadius="{StaticResource BadgeRadius}" Padding="6,1" Margin="8,0,0,0" Visibility="{Binding LiveMismatch.HasEmail, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="{Binding LiveMismatch.Email}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"/>
+                                    </Border>
+                                    <Border Background="{Binding LiveMismatch.PlanBgColor}" BorderBrush="{Binding LiveMismatch.PlanBorderColor}" BorderThickness="1" CornerRadius="{StaticResource BadgeRadius}" Padding="6,1" Margin="6,0,0,0" Visibility="{Binding LiveMismatch.HasPlan, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="{Binding LiveMismatch.PlanDisplayName}" FontSize="10" Foreground="{Binding LiveMismatch.PlanColor}" FontWeight="SemiBold"/>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="{Binding LiveMismatch.MismatchDescription}" Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                            <Button Style="{StaticResource PrimaryButton}" Height="32" Padding="12,0" Content="{Binding LiveMismatch.ImportButtonText}" Click="ImportLiveSession_Click"/>
+                            <Button Style="{StaticResource IconButton}" Height="32" Width="32" Margin="6,0,0,0" Content="✕" Click="DismissLiveMismatch_Click" ToolTip="{Binding LiveMismatch.DismissButtonText}" AutomationProperties.Name="{Binding LiveMismatch.DismissButtonText}"/>
+                        </StackPanel>
+
+                        <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,10,0,0" Padding="12,8" Background="{DynamicResource WindowBrush}" CornerRadius="6" Visibility="{Binding LiveMismatch.HasQuotas, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource LiveSessionLimits}" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <ItemsControl ItemsSource="{Binding LiveMismatch.Quotas}" ItemTemplate="{StaticResource QuotaWindowTemplate}">
+                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="3">
+                    <TextBlock Text="{Binding LastUpdatedText}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                </Grid>
+
+                <Grid Grid.Row="5">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" DataContext="{Binding DataContext.Automation, RelativeSource={RelativeSource AncestorType=Window}}" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1" CornerRadius="{StaticResource CardRadius}" Padding="14,10" Margin="0,0,0,12" Visibility="{Binding IsAutoFailoverCountdownActive, Converter={StaticResource BoolToVisibility}}">
+                        <DockPanel LastChildFill="True">
+                            <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource WarningBrush}" FontSize="18" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                <Button Style="{StaticResource PrimaryButton}" Height="30" Padding="12,0" Margin="0,0,8,0" Content="{DynamicResource SwitchNow}" Click="AutoFailoverSwitchNow_Click"/>
+                                <Button Style="{StaticResource SecondaryButton}" Height="30" Padding="12,0" Content="{DynamicResource Cancel}" Click="AutoFailoverCancel_Click"/>
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding AutoFailoverCountdownText}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource TextBrush}"/>
+                                <TextBlock Text="{Binding AutoFailoverCountdownReason}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="True">
+                        <ItemsControl Grid.IsSharedSizeScope="True" ItemsSource="{Binding Accounts}" ItemTemplate="{StaticResource AccountCardTemplate}"/>
+                    </ScrollViewer>
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"><StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Accounts.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger><DataTrigger Binding="{Binding ShowLiveMismatchBanner}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></StackPanel.Style><TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="40" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Center"/><TextBlock Text="{Binding NoAccountsTitle}" FontSize="17" FontWeight="SemiBold" Margin="0,14,0,0" HorizontalAlignment="Center"/><TextBlock Text="{Binding NoAccountsHelpText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,6,0,16" HorizontalAlignment="Center"/><Button Style="{StaticResource AccountPrimaryActionButton}" Content="{Binding AddAccountText}" Click="AddAccount_Click"/></StackPanel>
+                </Grid>
+                </Grid>
+            </Grid>
+
+            <!-- API Gateways Page -->
+            <Grid Grid.Row="0" Margin="{StaticResource PagePadding}" Visibility="{Binding ShowApi, Converter={StaticResource BoolToVisibility}}">
+                <Grid DataContext="{Binding ApiConnectionsVm}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="18"/><RowDefinition/></Grid.RowDefinitions>
+                <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="{Binding ApiTitle}" Style="{StaticResource PageTitle}"/><TextBlock Text="{Binding ApiSubtitle}" Style="{StaticResource Caption}" Margin="0,7,0,0"/></StackPanel><Button Grid.Column="1" Style="{StaticResource PrimaryButton}" Content="{DynamicResource AddGateway}" Click="AddApi_Click" VerticalAlignment="Top"/></Grid>
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding ApiConnections}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource Card}" Padding="18,16" Margin="0,0,0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel>
+                                            <WrapPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding DisplayName}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+                                                <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding ConnectionStatusText}" FontSize="10" FontWeight="SemiBold" Foreground="{Binding ConnectionStatusColor}"/>
+                                                </Border>
+
+                                                <Border Background="{DynamicResource ControlBrush}" CornerRadius="4" Padding="7,2" Margin="0,0,6,0" VerticalAlignment="Center" Visibility="{Binding IsApplied, Converter={StaticResource BoolToVisibility}}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{DynamicResource AppliedToPrefix}" FontSize="10" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,3,0"/>
+                                                        <TextBlock Text="{Binding AppliedTargetsText}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                                    </StackPanel>
+                                                </Border>
+                                            </WrapPanel>
+
+                                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                <TextBlock Text="{Binding BaseUrl}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12"/>
+                                                <TextBlock Text="{Binding CustomBalanceText, StringFormat='  ·  {0}'}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" Visibility="{Binding HasCustomBalanceUrl, Converter={StaticResource BoolToVisibility}}"/>
+                                            </StackPanel>
+
+                                            <TextBlock Text="{Binding UsageText}" Foreground="{Binding UsageColor}" Margin="0,6,0,0" TextWrapping="Wrap" FontSize="13"/>
+
+                                            <TextBlock Text="{Binding TechnicalDetailText}" Style="{StaticResource Caption}" Foreground="{DynamicResource DangerBrush}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="{Binding HasTechnicalDetail, Converter={StaticResource BoolToVisibility}}"/>
+
+                                            <TextBlock Margin="0,6,0,0" Style="{StaticResource Caption}">
+                                                <Run Text="{Binding BudgetText, Mode=OneWay}"/>
+                                                <Run Text="  ·  "/>
+                                                <Run Text="{Binding TargetsText, Mode=OneWay}"/>
+                                                <Run Text="  ·  "/>
+                                                <Run Text="{Binding AuthText, Mode=OneWay}"/>
+                                                <Run Text="  ·  "/>
+                                                <Run Text="{DynamicResource ApiKeysProtected}"/>
+                                            </TextBlock>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                            <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource ApplyToButton}" Click="ApplyApi_Click" Margin="0,0,6,0"/>
+                                            <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource TestConnection}" Margin="0,0,6,0" Click="TestApi_Click" AutomationProperties.Name="{DynamicResource TestConnection}"/>
+                                            <Button Style="{StaticResource IconButton}" Content="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Width="34" Height="34" Margin="0,0,4,0" Click="RefreshApiUsage_Click" ToolTip="{DynamicResource RefreshApiBalance}" AutomationProperties.Name="{DynamicResource RefreshApiBalance}"/>
+                                            <Button Style="{StaticResource IconButton}" Content="&#xE70F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Width="34" Height="34" Margin="0,0,8,0" Click="EditApi_Click" ToolTip="{DynamicResource Edit}" AutomationProperties.Name="{DynamicResource Edit}"/>
+                                            <Button Style="{StaticResource DangerIconButton}" Content="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Width="34" Height="34" Click="DeleteApi_Click" ToolTip="{DynamicResource Delete}" AutomationProperties.Name="{DynamicResource Delete}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+                </Grid>
+            </Grid>
+
+            <!-- Analytics & Charts Page -->
+            <Grid Grid.Row="0" Margin="{StaticResource PagePadding}" Visibility="{Binding ShowAnalytics, Converter={StaticResource BoolToVisibility}}">
+                <Grid DataContext="{Binding Analytics}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="14"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="14"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="{Binding AnalyticsTitle}" Style="{StaticResource PageTitle}"/>
+                        <TextBlock Text="{Binding AnalyticsSubtitle}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Click="RefreshAnalytics_Click" Content="{Binding RefreshText}"/>
+                </Grid>
+
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Style="{StaticResource Card}" Padding="14,10">
+                        <StackPanel>
+                            <TextBlock Text="{Binding KpiFullLimitUsageText}" Style="{StaticResource Caption}"/>
+                            <TextBlock Text="{Binding KpiFullLimitUsage}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,3,0,0"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                <TextBlock Text="{Binding KpiFullLimitUsedActiveWork}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <TextBlock Text="{Binding UsedActiveWorkLabelText}" Margin="3,0,0,0" FontSize="10" Foreground="{DynamicResource MutedTextBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Style="{StaticResource Card}" Padding="14,10">
+                        <StackPanel>
+                            <TextBlock Text="{Binding KpiQuota5hUsageText}" Style="{StaticResource Caption}"/>
+                            <TextBlock Text="{Binding KpiQuota5hUsage}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" Margin="0,3,0,0"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                <TextBlock Text="{Binding KpiQuota5hUsedActiveWork}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <TextBlock Text="{Binding UsedActiveWorkLabelText}" Margin="3,0,0,0" FontSize="10" Foreground="{DynamicResource MutedTextBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="4" Style="{StaticResource Card}" Padding="14,10" ToolTip="{Binding SelectedAccountExplanation}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding KpiFullLimitActiveWorkText}" Style="{StaticResource Caption}"/>
+                            <TextBlock Text="{Binding KpiFullLimitActiveWorkRemaining}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" Margin="0,3,0,0"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                <TextBlock Text="{Binding KpiFullLimitFullQuotaWork}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <TextBlock Text="{Binding FullQuotaForecastLabelText}" Margin="3,0,0,0" FontSize="10" Foreground="{DynamicResource MutedTextBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="6" Style="{StaticResource Card}" Padding="14,10" ToolTip="{Binding SelectedAccountExplanation}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding KpiQuota5hActiveWorkText}" Style="{StaticResource Caption}"/>
+                            <TextBlock Text="{Binding KpiQuota5hActiveWorkRemaining}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" Margin="0,3,0,0"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                <TextBlock Text="{Binding KpiQuota5hFullQuotaWork}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <TextBlock Text="{Binding FullQuotaForecastLabelText}" Margin="3,0,0,0" FontSize="10" Foreground="{DynamicResource MutedTextBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Border Grid.Row="4" Style="{StaticResource Card}" Padding="18">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <WrapPanel Grid.Row="0" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="3" Margin="0,0,14,4" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding ChartModeFullText}" IsChecked="{Binding IsChartModeFull, Mode=OneWay}" Click="ChartModeFull_Click"/>
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding ChartMode5hText}" IsChecked="{Binding IsChartMode5h, Mode=OneWay}" Click="ChartMode5h_Click"/>
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding ChartModeAllText}" IsChecked="{Binding IsChartModeAll, Mode=OneWay}" Click="ChartModeAll_Click"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="3" Margin="0,0,14,4" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding Range24hText}" IsChecked="{Binding IsRange24h, Mode=OneWay}" Click="Range24h_Click"/>
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding Range7dText}" IsChecked="{Binding IsRange7d, Mode=OneWay}" Click="Range7d_Click"/>
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding Range30dText}" IsChecked="{Binding IsRange30d, Mode=OneWay}" Click="Range30d_Click"/>
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding RangeAllText}" IsChecked="{Binding IsRangeAll, Mode=OneWay}" Click="RangeAll_Click"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="3" Margin="0,0,14,4" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding ProviderAllText}" IsChecked="{Binding IsProviderAll, Mode=OneWay}" Click="ProviderAll_Click"/>
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" IsChecked="{Binding IsProviderCodex, Mode=OneWay}" Click="ProviderCodex_Click">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                <Path Fill="{DynamicResource TextBrush}" Stretch="Uniform" Data="M9.205,8.658V6.398C9.205,6.208 9.277,6.065 9.443,5.97L13.986,3.354C14.605,2.997 15.342,2.831 16.103,2.831C18.957,2.831 20.765,5.043 20.765,7.397C20.765,7.564 20.765,7.754 20.741,7.944L16.031,5.185A0.797,0.797 0 0 0 15.175,5.185L9.205,8.658M19.814,17.458V12.06C19.814,11.727 19.671,11.49 19.385,11.323L13.415,7.85L15.365,6.732A0.433,0.433 0 0 1 15.841,6.732L20.384,9.349C21.693,10.109 22.573,11.727 22.573,13.298C22.573,15.106 21.503,16.771 19.814,17.461M7.802,12.703L5.852,11.561C5.685,11.466 5.613,11.323 5.613,11.133V5.899C5.613,3.354 7.563,1.427 10.204,1.427C11.204,1.427 12.131,1.76 12.916,2.355L8.23,5.067C7.945,5.233 7.802,5.471 7.802,5.804V12.703M12,15.128L9.205,13.558V10.228L12,8.658L14.795,10.228V13.558L12,15.128M13.796,22.358C12.796,22.358 11.869,22.026 11.084,21.431L15.77,18.719C16.055,18.553 16.198,18.315 16.198,17.982V11.084L18.172,12.226C18.339,12.321 18.41,12.464 18.41,12.654V17.887C18.41,20.432 16.436,22.359 13.796,22.359M8.159,17.055L3.615,14.438C2.307,13.677 1.427,12.06 1.427,10.49A4.482,4.482 0 0 1 4.21,6.327V11.75C4.21,12.083 4.353,12.321 4.638,12.488L10.585,15.937L8.635,17.055A0.432,0.432 0 0 1 8.159,17.055M7.897,20.955C5.209,20.955 3.235,18.934 3.235,16.436C3.235,16.246 3.259,16.056 3.282,15.866L7.968,18.576C8.254,18.743 8.539,18.743 8.824,18.576L14.794,15.128V17.388C14.794,17.578 14.724,17.721 14.557,17.816L10.014,20.432C9.395,20.789 8.658,20.955 7.897,20.955"/>
+                                            </Viewbox>
+                                            <TextBlock Text="Codex" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" IsChecked="{Binding IsProviderClaude, Mode=OneWay}" Click="ProviderClaude_Click">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                <Path Fill="#D97757" Stretch="Uniform" Data="M20.998,10.949H24V14.051H21V17.079H19.513V20H18V17.079H16.513V20H15V17.079H9V20H7.488V17.079H6V20H4.487V17.079H3V14.05H0V10.95H3V5H20.998V10.949M6,10.949H7.488V8.102H6V10.949M16.51,10.949H18V8.102H16.51V10.949Z"/>
+                                            </Viewbox>
+                                            <TextBlock Text="Claude" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource SegmentedTabPill}" IsChecked="{Binding IsProviderAntigravity, Mode=OneWay}" Click="ProviderAntigravity_Click">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                <Path Fill="#4285F4" Stretch="Uniform" Data="M12,2L14.4,9.6L22,12L14.4,14.4L12,22L9.6,14.4L2,12L9.6,9.6L12,2Z"/>
+                                            </Viewbox>
+                                            <TextBlock Text="Antigravity IDE" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </RadioButton>
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,14,4" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding FilterAccountText}" VerticalAlignment="Center" Style="{StaticResource Caption}" Margin="0,0,6,0"/>
+                                <ComboBox Width="130" ItemsSource="{Binding AnalyticsAccounts}" SelectedItem="{Binding SelectedAccount, Mode=TwoWay}" SelectionChanged="AnalyticsAccount_SelectionChanged"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,12,4" VerticalAlignment="Center" Visibility="{Binding IsChartModeAll, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="{Binding FilterWindowText}" VerticalAlignment="Center" Style="{StaticResource Caption}" Margin="0,0,8,0"/>
+                                <ItemsControl ItemsSource="{Binding AnalyticsWindowFilters}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox Content="{Binding Name}" IsChecked="{Binding IsChecked}" Margin="0,0,12,0" VerticalAlignment="Center" Cursor="Hand"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <Border Grid.Row="1" Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="12,6" Margin="0,4,0,8" Visibility="{Binding IsSingleAccountSelected, Converter={StaticResource BoolToVisibility}}">
+                            <WrapPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Margin="0,2,16,2">
+                                    <TextBlock Text="{Binding RecentPaceText}" Style="{StaticResource Caption}" Margin="0,0,4,0"/>
+                                    <TextBlock Text="{Binding KpiRecentBurnRate}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,16,2">
+                                    <TextBlock Text="{Binding TypicalBurnText}" Style="{StaticResource Caption}" Margin="0,0,4,0"/>
+                                    <TextBlock Text="{Binding KpiTypicalBurnRate}" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,16,2" ToolTip="{Binding SelectedAccountExplanation}">
+                                    <TextBlock Text="{Binding ConfidenceLabelText}" Style="{StaticResource Caption}" Margin="0,0,4,0"/>
+                                    <TextBlock Text="{Binding KpiConfidenceText}" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,16,2">
+                                    <TextBlock Text="{Binding ResetCountdownText}" Style="{StaticResource Caption}" Margin="0,0,4,0"/>
+                                    <TextBlock Text="{Binding KpiNextReset}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                </StackPanel>
+                            </WrapPanel>
+                        </Border>
+
+                        <Grid Grid.Row="2" Margin="0,8,0,8" RenderOptions.BitmapScalingMode="HighQuality">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding HasChartData, Converter={StaticResource InverseBoolean}}">
+                                <TextBlock Text="&#xE9D2;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="36" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Center" Margin="0,0,0,12"/>
+                                <TextBlock Text="{Binding NoUsageHistoryTitle}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center"/>
+                                <TextBlock Text="{Binding NoUsageHistorySubtitle}" Style="{StaticResource Caption}" Margin="0,4,0,14" HorizontalAlignment="Center"/>
+                                <Button Style="{StaticResource SecondaryButton}" Content="{Binding RefreshText}" Click="RefreshAnalytics_Click" HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <Grid Visibility="{Binding HasChartData, Converter={StaticResource BoolToVisibility}}" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType" UseLayoutRounding="True">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="185"/>
+                                    <RowDefinition Height="26"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="42"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <Grid Grid.Row="0" Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="100%" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,-7,0,0"/>
+                                    <TextBlock Text="75%" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,38,0,0"/>
+                                    <TextBlock Text="50%" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,84,0,0"/>
+                                    <TextBlock Text="25%" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,130,0,0"/>
+                                    <TextBlock Text="0%" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="0,0,0,-7"/>
+                                </Grid>
+
+                                <Grid Grid.Row="0" Grid.Column="1" x:Name="ChartAreaGrid" Background="Transparent" MouseMove="ChartCanvas_MouseMove" MouseLeave="ChartCanvas_MouseLeave">
+                                    <Line X1="0" Y1="0" X2="1000" Y2="0" Stroke="{DynamicResource SoftBorderBrush}" StrokeThickness="1" StrokeDashArray="3,3" Stretch="Fill" VerticalAlignment="Top"/>
+                                    <Line X1="0" Y1="45" X2="1000" Y2="45" Stroke="{DynamicResource SoftBorderBrush}" StrokeThickness="1" StrokeDashArray="3,3" Stretch="Fill" Margin="0,46,0,0" VerticalAlignment="Top"/>
+                                    <Line X1="0" Y1="90" X2="1000" Y2="90" Stroke="{DynamicResource SoftBorderBrush}" StrokeThickness="1" StrokeDashArray="3,3" Stretch="Fill" Margin="0,92,0,0" VerticalAlignment="Top"/>
+                                    <Line X1="0" Y1="135" X2="1000" Y2="135" Stroke="{DynamicResource SoftBorderBrush}" StrokeThickness="1" StrokeDashArray="3,3" Stretch="Fill" Margin="0,138,0,0" VerticalAlignment="Top"/>
+                                    <Line X1="0" Y1="184" X2="1000" Y2="184" Stroke="{DynamicResource BorderBrush}" StrokeThickness="1.5" Stretch="Fill" VerticalAlignment="Bottom"/>
+
+                                    <Viewbox Stretch="Fill">
+                                        <Grid Width="800" Height="185">
+                                            <ItemsControl ItemsSource="{Binding ChartSeries}">
+                                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid>
+                                                            <Path Data="{Binding AreaGeometry}" Fill="{Binding FillBrush}"/>
+                                                            <Path Data="{Binding LineGeometry}" Stroke="{Binding StrokeBrush}" StrokeThickness="2.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <ItemsControl ItemsSource="{Binding EventMarkers}">
+                                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Canvas HorizontalAlignment="Left" VerticalAlignment="Stretch" Width="1" Margin="{Binding Margin}">
+                                                            <Line X1="0" Y1="0" X2="0" Y2="185" Stroke="{Binding MarkerBrush}" StrokeThickness="1" StrokeDashArray="2,2" Opacity="0.75"/>
+                                                            <Border Canvas.Top="2" Canvas.Left="-8" Width="16" Height="16" CornerRadius="8" Background="{Binding MarkerBrush}" ToolTip="{Binding TooltipText}" Cursor="Hand">
+                                                                <TextBlock Text="{Binding Glyph}" FontSize="9" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                        </Canvas>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <Line X1="{Binding HoverCursorX}" Y1="0" X2="{Binding HoverCursorX}" Y2="185" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.5" StrokeDashArray="3,3" Visibility="{Binding IsHoverActive, Converter={StaticResource BoolToVisibility}}"/>
+                                        </Grid>
+                                    </Viewbox>
+
+                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,12,0" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Visibility="{Binding IsHoverActive, Converter={StaticResource BoolToVisibility}}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Border Background="{Binding HoverEventBrush}" CornerRadius="4" Padding="6,2" Margin="0,0,10,0" VerticalAlignment="Center" Visibility="{Binding HasHoverEvent, Converter={StaticResource BoolToVisibility}}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding HoverEventGlyph}" FontSize="10" Foreground="White" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding HoverEventTitle}" FontSize="10" FontWeight="SemiBold" Foreground="White" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding HoverEventDescription}" FontSize="10" Foreground="White" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <TextBlock Text="{Binding HoverTimestamp}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource TextBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                            <ItemsControl ItemsSource="{Binding HoverItems}">
+                                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,10,0" VerticalAlignment="Center">
+                                                            <Border Width="8" Height="8" CornerRadius="4" Background="{Binding ColorBrush}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                                            <TextBlock Text="{Binding SeriesTitle}" Style="{StaticResource Caption}" Margin="0,0,4,0"/>
+                                                            <TextBlock Text="{Binding ValueText}" FontWeight="Bold" FontSize="11" Foreground="{DynamicResource TextBrush}"/>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <UniformGrid Grid.Row="1" Grid.Column="1" Rows="1" Margin="0,6,0,0">
+                                    <TextBlock Text="{Binding TimeLabel0}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="{Binding TimeLabel1}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding TimeLabel2}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding TimeLabel3}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding TimeLabel4}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="11" HorizontalAlignment="Right"/>
+                                </UniformGrid>
+                            </Grid>
+                        </Grid>
+
+                        <ItemsControl Grid.Row="3" ItemsSource="{Binding ChartSeries}" Margin="0,4,0,0" Visibility="{Binding HasChartData, Converter={StaticResource BoolToVisibility}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                                        <Border Width="10" Height="10" CornerRadius="5" Background="{Binding StrokeBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <TextBlock Text="{Binding Title}" Style="{StaticResource Caption}" Foreground="{DynamicResource TextBrush}"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+                </Border>
+                </Grid>
+            </Grid>
+
+            <!-- Statistics Page -->
+            <Grid Grid.Row="0" Margin="{StaticResource PagePadding}" Visibility="{Binding ShowStatistics, Converter={StaticResource BoolToVisibility}}">
+                <Grid DataContext="{Binding Statistics}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="14"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="14"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="{Binding StatisticsTitle}" Style="{StaticResource PageTitle}"/>
+                            <TextBlock Text="{Binding StatisticsSubtitle}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Click="RefreshStatistics_Click" Content="{Binding RefreshText}"/>
+                    </Grid>
+
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Style="{StaticResource Card}" Padding="12,10" ToolTip="{Binding ActiveWorkTooltip}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding TotalActiveWorkText}" Style="{StaticResource Caption}"/>
+                                <TextBlock Text="{Binding TotalActiveWorkTime}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="2" Style="{StaticResource Card}" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Text="{Binding AccountsUsedText}" Style="{StaticResource Caption}"/>
+                                <TextBlock Text="{Binding TotalAccountsUsed}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="4" Style="{StaticResource Card}" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Text="{Binding ManualSwitchesText}" Style="{StaticResource Caption}"/>
+                                <TextBlock Text="{Binding TotalManualSwitches}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource FocusBrush}" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="6" Style="{StaticResource Card}" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Text="{Binding AutoFailoverSwitchesText}" Style="{StaticResource Caption}"/>
+                                <TextBlock Text="{Binding TotalAutoFailoverSwitches}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="8" Style="{StaticResource Card}" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Text="{Binding MostUsedAccountText}" Style="{StaticResource Caption}"/>
+                                <TextBlock Text="{Binding MostUsedAccount}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <Border Grid.Row="4" Style="{StaticResource Card}" Padding="18">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <WrapPanel Grid.Row="0" Margin="0,0,0,12" VerticalAlignment="Center">
+                                <Border Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="3" Margin="0,0,14,4" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal">
+                                        <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding Range24hText}" IsChecked="{Binding IsRange24h, Mode=OneWay}" Click="StatsRange24h_Click"/>
+                                        <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding Range7dText}" IsChecked="{Binding IsRange7d, Mode=OneWay}" Click="StatsRange7d_Click"/>
+                                        <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding Range30dText}" IsChecked="{Binding IsRange30d, Mode=OneWay}" Click="StatsRange30d_Click"/>
+                                        <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding RangeAllText}" IsChecked="{Binding IsRangeAll, Mode=OneWay}" Click="StatsRangeAll_Click"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="3" Margin="0,0,14,4" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal">
+                                        <RadioButton Style="{StaticResource SegmentedTabPill}" Content="{Binding ProviderAllText}" IsChecked="{Binding IsProviderAll, Mode=OneWay}" Click="StatsProviderAll_Click"/>
+                                        <RadioButton Style="{StaticResource SegmentedTabPill}" Content="Codex" IsChecked="{Binding IsProviderCodex, Mode=OneWay}" Click="StatsProviderCodex_Click"/>
+                                        <RadioButton Style="{StaticResource SegmentedTabPill}" Content="Claude" IsChecked="{Binding IsProviderClaude, Mode=OneWay}" Click="StatsProviderClaude_Click"/>
+                                        <RadioButton Style="{StaticResource SegmentedTabPill}" Content="Antigravity IDE" IsChecked="{Binding IsProviderAntigravity, Mode=OneWay}" Click="StatsProviderAntigravity_Click"/>
+                                    </StackPanel>
+                                </Border>
+                            </WrapPanel>
+
+                            <ItemsControl Grid.Row="1" ItemsSource="{Binding ProviderSummaries}" Margin="0,0,0,14">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Rows="1"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{DynamicResource ControlBrush}" CornerRadius="6" Padding="12,8" Margin="0,0,8,0" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="1">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Border Width="8" Height="8" CornerRadius="4" Background="{Binding ProviderBrush}" Margin="0,0,6,0"/>
+                                                    <TextBlock Text="{Binding ProviderName}" FontWeight="SemiBold" FontSize="12"/>
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                    <TextBlock Text="{Binding FormattedActiveWorkTime}" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource TextBrush}"/>
+                                                    <TextBlock Text="  (" Style="{StaticResource Caption}"/>
+                                                    <TextBlock Text="{Binding SharePercentageText}" Style="{StaticResource Caption}" Foreground="{Binding ProviderBrush}"/>
+                                                    <TextBlock Text=")" Style="{StaticResource Caption}"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel>
+                                    <Grid Margin="6,4,6,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="2*"/>
+                                            <ColumnDefinition Width="1*"/>
+                                            <ColumnDefinition Width="1.2*"/>
+                                            <ColumnDefinition Width="0.8*"/>
+                                            <ColumnDefinition Width="1*"/>
+                                            <ColumnDefinition Width="1*"/>
+                                            <ColumnDefinition Width="1*"/>
+                                            <ColumnDefinition Width="1.8*"/>
+                                            <ColumnDefinition Width="1.2*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding AccountHeader}" Style="{StaticResource Caption}" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding ProviderHeader}" Style="{StaticResource Caption}" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding ActiveWorkHeader}" Style="{StaticResource Caption}" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding ShareHeader}" Style="{StaticResource Caption}" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="4" Text="{Binding SwitchesHeader}" Style="{StaticResource Caption}" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="5" Text="{Binding Quota5hConsumedHeader}" Style="{StaticResource Caption}" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="6" Text="{Binding QuotaFullConsumedHeader}" Style="{StaticResource Caption}" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="7" Text="{Binding EfficiencyHeader}" Style="{StaticResource Caption}" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="8" Text="{Binding LastUsedHeader}" Style="{StaticResource Caption}" FontWeight="SemiBold"/>
+                                    </Grid>
+
+                                    <Separator Background="{DynamicResource SoftBorderBrush}" Margin="0,0,0,6"/>
+
+                                    <ItemsControl ItemsSource="{Binding AccountRows}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Padding="6,8" Margin="0,0,0,4" CornerRadius="4" Background="{DynamicResource ControlBrush}">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="2*"/>
+                                                            <ColumnDefinition Width="1*"/>
+                                                            <ColumnDefinition Width="1.2*"/>
+                                                            <ColumnDefinition Width="0.8*"/>
+                                                            <ColumnDefinition Width="1*"/>
+                                                            <ColumnDefinition Width="1*"/>
+                                                            <ColumnDefinition Width="1*"/>
+                                                            <ColumnDefinition Width="1.8*"/>
+                                                            <ColumnDefinition Width="1.2*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Border Width="8" Height="8" CornerRadius="4" Background="{Binding ColorBrush}" Margin="0,0,6,0"/>
+                                                            <TextBlock Text="{Binding AccountName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Provider}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding FormattedActiveWorkTime}" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="3" Text="{Binding SharePercentageText}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                                                        <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding SwitchCount}" FontWeight="SemiBold"/>
+                                                            <TextBlock Text=" (" Style="{StaticResource Caption}" Visibility="{Binding HasAutoFailovers, Converter={StaticResource BoolToVisibility}}"/>
+                                                            <TextBlock Text="{Binding AutoFailoverCount}" Foreground="{DynamicResource WarningBrush}" Style="{StaticResource Caption}" Visibility="{Binding HasAutoFailovers, Converter={StaticResource BoolToVisibility}}"/>
+                                                            <TextBlock Text="⚡)" Style="{StaticResource Caption}" Visibility="{Binding HasAutoFailovers, Converter={StaticResource BoolToVisibility}}"/>
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="5" Text="{Binding QuotaConsumed5h}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="6" Text="{Binding QuotaConsumedFull}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="7" Text="{Binding EfficiencyText}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Grid.Column="8" Text="{Binding FormattedLastUsed}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <StackPanel HorizontalAlignment="Center" Margin="0,40,0,40" Visibility="{Binding HasData, Converter={StaticResource InverseBoolean}}">
+                                        <TextBlock Text="{Binding NoStatisticsTitle}" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="{Binding NoStatisticsSubtitle}" Style="{StaticResource Caption}" Margin="0,4,0,0" HorizontalAlignment="Center"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+
+            <!-- Settings Page -->
+            <Grid Grid.Row="0" Margin="{StaticResource PagePadding}" Visibility="{Binding ShowSettings, Converter={StaticResource BoolToVisibility}}">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="16"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <TextBlock Text="{Binding GeneralSettings.SettingsTitle}" Style="{StaticResource PageTitle}"/>
+                <TabControl Grid.Row="2">
+                <!-- General Settings -->
+                <TabItem Header="{DynamicResource SettingsGeneral}" AutomationProperties.Name="{DynamicResource SettingsGeneral}">
+                    <ScrollViewer DataContext="{Binding GeneralSettings}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Padding="0,20,10,0">
+                    <StackPanel MaxWidth="760" HorizontalAlignment="Stretch">
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding WindowsIntegrationTitle}" Style="{StaticResource SectionTitle}" Margin="0,0,0,14"/>
+                                <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding StartWithWindows}" Click="SettingChanged_Click" Margin="0,0,0,10">
+                                    <TextBlock Text="{Binding StartWithWindowsText}" FontWeight="SemiBold"/>
+                                </CheckBox>
+                                <StackPanel Margin="28,0,0,10" Visibility="{Binding StartWithWindows, Converter={StaticResource BoolToVisibility}}">
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding StartMinimizedToTray}" Click="SettingChanged_Click">
+                                        <TextBlock Text="{Binding StartMinimizedToTrayText}"/>
+                                    </CheckBox>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsSection}"><StackPanel>
+                            <TextBlock Text="{Binding ApplicationText}" Style="{StaticResource SectionTitle}" Margin="0,0,0,16"/>
+                            <TextBlock Text="{Binding LanguageText}" Style="{StaticResource FieldLabel}"/>
+                            <ComboBox ItemsSource="{Binding LanguageOptions}" SelectedItem="{Binding SelectedLanguage, Mode=OneWay}" SelectionChanged="Language_SelectionChanged" AutomationProperties.Name="{DynamicResource AppLanguageAutomation}"/>
+                            <TextBlock Text="{Binding AccountSortText}" Style="{StaticResource FieldLabel}" Margin="0,16,0,6"/>
+                            <ComboBox ItemsSource="{Binding SortOptions}" SelectedValuePath="Key" TextSearch.TextPath="Value"
+                                      SelectedValue="{Binding AccountSort, Mode=OneWay}" SelectionChanged="AccountSort_SelectionChanged"
+                                      AutomationProperties.Name="{Binding AccountSortText}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Value}" TextTrimming="CharacterEllipsis">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ComboBoxItem}}" Value="True">
+                                                            <Setter Property="Foreground" Value="White"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Text="Codex Home" Style="{StaticResource FieldLabel}" Margin="0,16,0,6"/>
+                            <TextBox Text="{Binding CodexHome, Mode=OneWay}" IsReadOnly="True" AutomationProperties.Name="Codex Home"/>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding LaunchAfterSwitch}" Click="SettingChanged_Click" Margin="0,14,0,0" AutomationProperties.Name="{Binding LaunchAfterText}"><TextBlock Text="{Binding LaunchAfterText}" FontWeight="SemiBold"/></CheckBox>
+                        </StackPanel></Border>
+
+                        <Border Style="{StaticResource SettingsSection}"><StackPanel>
+                            <TextBlock Text="{Binding AppearanceText}" Style="{StaticResource SectionTitle}"/>
+                            <TextBlock Text="{Binding SavedImmediatelyText}" Style="{StaticResource Caption}" Margin="0,7,0,14"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <RadioButton Grid.Column="4" GroupName="ThemeGroup" Tag="System" IsChecked="{Binding IsSystemTheme, Mode=OneWay}" Click="Theme_Click" Style="{StaticResource ThemeChoice}" AutomationProperties.Name="{Binding SystemThemeText}">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <Border Width="122" Height="64" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="7">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                    <GradientStop Color="#14171A" Offset="0.5"/><GradientStop Color="#F4F7FA" Offset="0.5"/>
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                            <TextBlock Text="&#xE7F4;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="36" Foreground="#398BE9" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <TextBlock Text="{Binding SystemThemeText}" FontWeight="SemiBold" FontSize="14" Margin="0,9,0,0" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="{Binding SelectedText}" Foreground="{DynamicResource FocusBrush}" Margin="0,3,0,0" HorizontalAlignment="Center" Visibility="{Binding IsSystemTheme, Converter={StaticResource BoolToVisibility}}"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton GroupName="ThemeGroup" Tag="Dark" IsChecked="{Binding IsDarkTheme, Mode=OneWay}" Click="Theme_Click" Style="{StaticResource ThemeChoice}" AutomationProperties.Name="{DynamicResource DarkThemeAutomation}">
+                                    <StackPanel HorizontalAlignment="Center"><Border Width="122" Height="64" Background="#14171A" BorderBrush="#353D46" BorderThickness="1" CornerRadius="7" Padding="10"><Grid><Grid.RowDefinitions><RowDefinition Height="16"/><RowDefinition Height="6"/><RowDefinition/></Grid.RowDefinitions><Border Background="#20262D" CornerRadius="3"/><Grid Grid.Row="2"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="30"/></Grid.ColumnDefinitions><Border Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="3"/><Border Grid.Column="2" Height="10" Background="#4F5B66" CornerRadius="2" VerticalAlignment="Bottom"/></Grid></Grid></Border><TextBlock Text="{Binding DarkText}" FontWeight="SemiBold" FontSize="14" Margin="0,9,0,0" HorizontalAlignment="Center"/><TextBlock Text="{Binding SelectedText}" Foreground="{DynamicResource FocusBrush}" Margin="0,3,0,0" HorizontalAlignment="Center" Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=RadioButton}, Converter={StaticResource BoolToVisibility}}"/></StackPanel>
+                                </RadioButton>
+                                <RadioButton Grid.Column="2" GroupName="ThemeGroup" Tag="Light" IsChecked="{Binding IsLightTheme, Mode=OneWay}" Click="Theme_Click" Style="{StaticResource ThemeChoice}" AutomationProperties.Name="{DynamicResource LightThemeAutomation}">
+                                    <StackPanel HorizontalAlignment="Center"><Border Width="122" Height="64" Background="#F4F7FA" BorderBrush="#A9B6C3" BorderThickness="1" CornerRadius="7" Padding="10"><Grid><Grid.RowDefinitions><RowDefinition Height="16"/><RowDefinition Height="6"/><RowDefinition/></Grid.RowDefinitions><Border Background="#E4EBF2" CornerRadius="3"/><Grid Grid.Row="2"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="30"/></Grid.ColumnDefinitions><Border Background="#FFFFFF" BorderBrush="#CBD6E1" BorderThickness="1" CornerRadius="3"/><Border Grid.Column="2" Height="10" Background="#8292A6" CornerRadius="2" VerticalAlignment="Bottom"/></Grid></Grid></Border><TextBlock Text="{Binding LightText}" FontWeight="SemiBold" FontSize="14" Margin="0,9,0,0" HorizontalAlignment="Center"/><TextBlock Text="{Binding SelectedText}" Foreground="{DynamicResource FocusBrush}" Margin="0,3,0,0" HorizontalAlignment="Center" Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=RadioButton}, Converter={StaticResource BoolToVisibility}}"/></StackPanel>
+                                </RadioButton>
+                            </Grid>
+                        </StackPanel></Border>
+
+                        <Border Style="{StaticResource SettingsSection}"><StackPanel>
+                            <TextBlock Text="{Binding TrackingSettingsTitle}" Style="{StaticResource SectionTitle}"/>
+                            <TextBlock Text="{Binding TrackingSettingsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,14"/>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding AutoTrackNewAccounts}" Click="AutoTrack_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding AutoTrackText}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding AutoTrackText}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding AutoTrackHelp}" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </CheckBox>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrackCodex}" Click="TrackingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrackCodexText}"><TextBlock Text="{Binding TrackCodexText}" FontWeight="SemiBold"/></CheckBox>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrackClaude}" Click="TrackingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrackClaudeText}"><TextBlock Text="{Binding TrackClaudeText}" FontWeight="SemiBold"/></CheckBox>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrackAntigravity}" Click="TrackingChanged_Click" AutomationProperties.Name="{Binding TrackAntigravityText}"><TextBlock Text="{Binding TrackAntigravityText}" FontWeight="SemiBold"/></CheckBox>
+                        </StackPanel></Border>
+
+                        <Border Style="{StaticResource SettingsSection}"><StackPanel>
+                            <TextBlock Text="{Binding TraySettingsText}" Style="{StaticResource SectionTitle}"/>
+                            <TextBlock Text="{Binding TraySettingsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,14"/>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrayShowCodex}" Click="TraySettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrayCodexText}"><TextBlock Text="{Binding TrayCodexText}" FontWeight="SemiBold"/></CheckBox>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrayShowClaude}" Click="TraySettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrayClaudeText}"><TextBlock Text="{Binding TrayClaudeText}" FontWeight="SemiBold"/></CheckBox>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrayShowAntigravity}" Click="TraySettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding TrayAntigravityText}"><TextBlock Text="{Binding TrayAntigravityText}" FontWeight="SemiBold"/></CheckBox>
+                            <StackPanel Margin="28,0,0,8" Visibility="{Binding TrayShowAntigravity, Converter={StaticResource BoolToVisibility}}">
+                                <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrayAntigravityShowGemini}" Click="TraySettingChanged_Click" Content="{Binding TrayAntigravityGeminiText}"/>
+                                <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TrayAntigravityShowClaude}" Click="TraySettingChanged_Click" Content="{Binding TrayAntigravityClaudeText}"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding TrayPerAccountHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="28,0,0,0" Visibility="{Binding TrayShowAntigravity, Converter={StaticResource BoolToVisibility}}"/>
+                        </StackPanel></Border>
+
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding PrivacySettingsTitle}" Style="{StaticResource SectionTitle}"/>
+                                <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding ShowFullEmailAddresses}" Click="SettingChanged_Click" Margin="0,14,0,4">
+                                    <TextBlock Text="{Binding ShowFullEmailAddressesText}" FontWeight="SemiBold"/>
+                                </CheckBox>
+                                <TextBlock Text="{Binding ShowFullEmailAddressesHelpText}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="28,0,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- Automation Settings -->
+                <TabItem Header="{DynamicResource SettingsAutomation}" AutomationProperties.Name="{DynamicResource SettingsAutomation}">
+                    <ScrollViewer DataContext="{Binding Automation}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Padding="0,20,10,0">
+                    <StackPanel MaxWidth="760" HorizontalAlignment="Stretch">
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding AutoRefreshTitle}" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="{Binding AutoRefreshHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,14"/>
+
+                                <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding AutoRefreshEnabled}" Click="SettingChanged_Click">
+                                    <TextBlock Text="{Binding EnableAutoRefreshText}" FontWeight="SemiBold"/>
+                                </CheckBox>
+
+                                <StackPanel Margin="0,14,0,0" Visibility="{Binding AutoRefreshEnabled, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="{Binding AutoRefreshIntervalText}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
+                                    <ComboBox ItemsSource="{Binding AutoRefreshIntervalOptions}" SelectedValue="{Binding AutoRefreshIntervalMinutes}" SelectedValuePath="Minutes" DisplayMemberPath="Title" SelectionChanged="AutoRefreshInterval_SelectionChanged"/>
+                                    <TextBlock Text="{Binding AutoRefreshIntervalDescription}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding AutoFailoverTitle}" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="{Binding AutoFailoverHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,14"/>
+
+                                <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding AutoFailoverEnabled}" Click="SettingChanged_Click">
+                                    <TextBlock Text="{Binding EnableAutoFailoverText}" FontWeight="SemiBold"/>
+                                </CheckBox>
+
+                                <StackPanel Margin="0,14,0,0" Visibility="{Binding AutoFailoverEnabled, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="{Binding AutoFailoverAgentsText}" FontWeight="SemiBold" Margin="0,4,0,8"/>
+                                    <WrapPanel Margin="0,0,0,14">
+                                        <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding AutoFailoverCodex}" Click="SettingChanged_Click" Margin="0,0,16,6">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Viewbox Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                    <Path Fill="{DynamicResource TextBrush}" Stretch="Uniform" Data="M9.205,8.658V6.398C9.205,6.208 9.277,6.065 9.443,5.97L13.986,3.354C14.605,2.997 15.342,2.831 16.103,2.831C18.957,2.831 20.765,5.043 20.765,7.397C20.765,7.564 20.765,7.754 20.741,7.944L16.031,5.185A0.797,0.797 0 0 0 15.175,5.185L9.205,8.658M19.814,17.458V12.06C19.814,11.727 19.671,11.49 19.385,11.323L13.415,7.85L15.365,6.732A0.433,0.433 0 0 1 15.841,6.732L20.384,9.349C21.693,10.109 22.573,11.727 22.573,13.298C22.573,15.106 21.503,16.771 19.814,17.461M7.802,12.703L5.852,11.561C5.685,11.466 5.613,11.323 5.613,11.133V5.899C5.613,3.354 7.563,1.427 10.204,1.427C11.204,1.427 12.131,1.76 12.916,2.355L8.23,5.067C7.945,5.233 7.802,5.471 7.802,5.804V12.703M12,15.128L9.205,13.558V10.228L12,8.658L14.795,10.228V13.558L12,15.128M13.796,22.358C12.796,22.358 11.869,22.026 11.084,21.431L15.77,18.719C16.055,18.553 16.198,18.315 16.198,17.982V11.084L18.172,12.226C18.339,12.321 18.41,12.464 18.41,12.654V17.887C18.41,20.432 16.436,22.359 13.796,22.359M8.159,17.055L3.615,14.438C2.307,13.677 1.427,12.06 1.427,10.49A4.482,4.482 0 0 1 4.21,6.327V11.75C4.21,12.083 4.353,12.321 4.638,12.488L10.585,15.937L8.635,17.055A0.432,0.432 0 0 1 8.159,17.055M7.897,20.955C5.209,20.955 3.235,18.934 3.235,16.436C3.235,16.246 3.259,16.056 3.282,15.866L7.968,18.576C8.254,18.743 8.539,18.743 8.824,18.576L14.794,15.128V17.388C14.794,17.578 14.724,17.721 14.557,17.816L10.014,20.432C9.395,20.789 8.658,20.955 7.897,20.955"/>
+                                                </Viewbox>
+                                                <TextBlock Text="{Binding AutoFailoverCodexText}" FontWeight="Medium" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding AutoFailoverClaude}" Click="SettingChanged_Click" Margin="0,0,16,6">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Viewbox Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                    <Path Fill="#D97757" Stretch="Uniform" Data="M20.998,10.949H24V14.051H21V17.079H19.513V20H18V17.079H16.513V20H15V17.079H9V20H7.488V17.079H6V20H4.487V17.079H3V14.05H0V10.95H3V5H20.998V10.949M6,10.949H7.488V8.102H6V10.949M16.51,10.949H18V8.102H16.51V10.949Z"/>
+                                                </Viewbox>
+                                                <TextBlock Text="{Binding AutoFailoverClaudeText}" FontWeight="Medium" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding AutoFailoverAntigravity}" Click="SettingChanged_Click" Margin="0,0,16,6">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Viewbox Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                    <Path Fill="#4285F4" Stretch="Uniform" Data="M12,2L14.4,9.6L22,12L14.4,14.4L12,22L9.6,14.4L2,12L9.6,9.6L12,2Z"/>
+                                                </Viewbox>
+                                                <TextBlock Text="{Binding AutoFailoverAntigravityText}" FontWeight="Medium" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                    </WrapPanel>
+
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding AutoFailoverPolicyText}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
+                                            <ComboBox ItemsSource="{Binding AutoFailoverPolicyOptions}" SelectedValue="{Binding AutoFailoverPolicy}" SelectedValuePath="Key" DisplayMemberPath="Title" SelectionChanged="AutoFailoverPolicy_SelectionChanged"/>
+                                            <TextBlock Text="{Binding AutoFailoverPolicyDescription}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="{Binding AutoFailoverThresholdText}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
+                                            <ComboBox ItemsSource="{Binding AutoFailoverThresholdOptions}" SelectedValue="{Binding AutoFailoverThreshold}" SelectedValuePath="Value" DisplayMemberPath="Title" SelectionChanged="AutoFailoverThreshold_SelectionChanged"/>
+                                            <TextBlock Text="{Binding AutoFailoverThresholdHelpText}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsSection}" Margin="0,16,0,0">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <TextBlock Text="{Binding ContinueConversationTitle}" Style="{StaticResource SectionTitle}"/>
+                                    <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="3" Padding="6,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ExperimentalBadgeText}" Style="{StaticResource Caption}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" FontSize="10"/>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="{Binding ContinueConversationHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,14"/>
+
+                                <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding ContinueConversationAfterFailover}" Click="SettingChanged_Click">
+                                    <TextBlock Text="{Binding EnableContinueConversationText}" FontWeight="SemiBold"/>
+                                </CheckBox>
+
+                                <StackPanel Margin="0,14,0,0" Visibility="{Binding ContinueConversationAfterFailover, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="{Binding ContinueConversationProvidersText}" FontWeight="SemiBold" Margin="0,4,0,8"/>
+                                    <WrapPanel Margin="0,0,0,14">
+                                        <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding ContinueConversationCodex}" Click="SettingChanged_Click" Margin="0,0,16,6">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Codex" FontWeight="Medium" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding CodexContinuationStatusText}" Style="{StaticResource Caption}" Margin="6,0,0,0" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding ContinueConversationClaude}" Click="SettingChanged_Click" Margin="0,0,16,6">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Claude" FontWeight="Medium" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding ClaudeContinuationStatusText}" Style="{StaticResource Caption}" Margin="6,0,0,0" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding ContinueConversationAntigravity}" IsEnabled="False" Margin="0,0,16,6">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Antigravity IDE" FontWeight="Medium" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding AntigravityContinuationStatusText}" Style="{StaticResource Caption}" Margin="6,0,0,0" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- Notification Settings -->
+                <TabItem Header="{DynamicResource SettingsNotifications}" AutomationProperties.Name="{DynamicResource SettingsNotifications}">
+                    <ScrollViewer DataContext="{Binding Notifications}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Padding="0,20,10,0">
+                        <StackPanel MaxWidth="760" HorizontalAlignment="Stretch">
+                            <TextBlock Text="{Binding NotificationsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+                            <Border Style="{StaticResource SettingsSection}" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding DesktopNotificationsTitle}" Style="{StaticResource SectionTitle}"/>
+                                    <TextBlock Text="{Binding DesktopNotificationsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,14"/>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyUnscheduledReset}" Click="SettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding DesktopNotifyUnscheduledResetText}"><TextBlock Text="{Binding DesktopNotifyUnscheduledResetText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyUnscheduledResetWeekly}" Click="SettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding DesktopNotifyUnscheduledResetWeeklyText}"><TextBlock Text="{Binding DesktopNotifyUnscheduledResetWeeklyText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyResetCredit}" Click="SettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding DesktopNotifyResetCreditText}"><TextBlock Text="{Binding DesktopNotifyResetCreditText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyScheduledResetWeekly}" Click="SettingChanged_Click" Margin="0,0,0,10" AutomationProperties.Name="{Binding DesktopNotifyScheduledResetWeeklyText}"><TextBlock Text="{Binding DesktopNotifyScheduledResetWeeklyText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DesktopNotifyScheduledReset}" Click="SettingChanged_Click" AutomationProperties.Name="{Binding DesktopNotifyScheduledResetText}"><TextBlock Text="{Binding DesktopNotifyScheduledResetText}" FontWeight="SemiBold" TextWrapping="Wrap"/></CheckBox>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SettingsSection}" Margin="0,0,0,16" DataContext="{Binding DataContext.Automation, RelativeSource={RelativeSource AncestorType=Window}}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding QuietHoursTitle}" Style="{StaticResource SectionTitle}"/>
+                                    <TextBlock Text="{Binding QuietHoursHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,14"/>
+                                    <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding QuietHoursEnabled}" AutomationProperties.Name="{Binding EnableQuietHoursText}">
+                                        <TextBlock Text="{Binding EnableQuietHoursText}" FontWeight="SemiBold"/>
+                                    </CheckBox>
+                                    <StackPanel Visibility="{Binding QuietHoursEnabled, Converter={StaticResource BoolToVisibility}}" Margin="0,14,0,0">
+                                        <Grid Margin="0,0,0,12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="16"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Text="{Binding QuietHoursStartText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,6"/>
+                                                <TextBox Text="{Binding QuietHoursStart, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="{Binding QuietHoursStartText}"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="{Binding QuietHoursEndText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,6"/>
+                                                <TextBox Text="{Binding QuietHoursEnd, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="{Binding QuietHoursEndText}"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Text="{Binding QuietHoursCrossMidnightHintText}" Style="{StaticResource Caption}" Margin="0,0,0,12"/>
+                                        <CheckBox IsChecked="{Binding QuietHoursAllowCritical}" AutomationProperties.Name="{Binding QuietHoursAllowCriticalText}">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding QuietHoursAllowCriticalText}" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding QuietHoursAllowCriticalHelpText}" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TabControl>
+                                <TabItem>
+                                    <TabItem.Header>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="16" Height="16" Margin="0,0,8,0">
+                                                <Path Fill="#2AABEE" Stretch="Uniform" Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69.01-.03.01-.14-.07-.19-.08-.05-.19-.02-.27 0-.12.03-1.99 1.27-5.62 3.72-.53.36-1.01.54-1.44.53-.47-.01-1.38-.27-2.06-.49-.83-.27-1.49-.42-1.43-.88.03-.24.37-.49 1.02-.75 3.99-1.74 6.66-2.88 7.99-3.44 3.81-1.58 4.6-1.86 5.12-1.87.11 0 .37.03.54.17.14.12.18.28.2.45-.02.07-.02.21-.04.37z"/>
+                                            </Viewbox>
+                                            <TextBlock Text="Telegram" VerticalAlignment="Center"/>
+                                            <TextBlock Text="  ●" Foreground="{DynamicResource SuccessBrush}" FontWeight="Bold" Visibility="{Binding TelegramEnabled, Converter={StaticResource BoolToVisibility}}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </TabItem.Header>
+                                    <Border Style="{StaticResource SettingsSection}" Margin="0,16,0,0">
+                                        <StackPanel>
+                                            <DockPanel>
+                                                <Border DockPanel.Dock="Right" BorderBrush="{Binding TelegramHealthColor}" BorderThickness="1" CornerRadius="10" Padding="10,3" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding TelegramHealthText}" Foreground="{Binding TelegramHealthColor}" FontWeight="SemiBold" FontSize="11"/>
+                                                </Border>
+                                                <TextBlock Text="Telegram" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding TelegramSetupHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0"/>
+                                                <Grid Margin="0,16,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="20"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding TelegramBotTokenText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,6"/>
+                                                        <PasswordBox x:Name="TelegramTokenBox" AutomationProperties.Name="{Binding TelegramBotTokenText}"/>
+                                                        <TextBlock Text="{Binding TelegramTokenState}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                                                        <TextBlock Text="{Binding TelegramChatIdText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,14,0,6"/>
+                                                        <TextBox Text="{Binding TelegramChatId, UpdateSourceTrigger=PropertyChanged}" LostFocus="TelegramDestinationChanged_Click" AutomationProperties.Name="{Binding TelegramChatIdText}"/>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                                                            <Button Style="{StaticResource PrimaryButton}" Content="{Binding TestShortText}" ToolTip="{Binding TestNotificationText}" Click="TestTelegram_Click"/>
+                                                            <Button Style="{StaticResource SecondaryButton}" Content="{Binding DeleteSecretText}" Click="DeleteTelegramSecret_Click" Margin="8,0,0,0"/>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding TelegramNotificationStatus}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                                                        <TextBlock x:Name="TelegramCommandsHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                                        <Button x:Name="TelegramSwitchToPcButton" Style="{StaticResource SecondaryButton}" Content="{Binding TelegramSwitchToPcText}" Visibility="Collapsed" Click="TelegramSwitchToPc_Click" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                                                        <Expander x:Name="TelegramProfilesExpander" Header="{Binding TelegramProfilesTitle}" Expanded="TelegramProfiles_Expanded" Margin="0,16,0,0">
+                                                            <StackPanel Margin="0,8,0,0">
+                                                                <TextBlock Text="{Binding TelegramProfileHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                                                                <WrapPanel Margin="0,8,0,0">
+                                                                    <Button Style="{StaticResource PrimaryButton}" Content="{Binding TelegramInviteText}" IsEnabled="{Binding TelegramVerified}" Click="TelegramInvite_Click" Margin="0,0,8,8"/>
+                                                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding TelegramRefreshProfilesText}" Click="TelegramRefreshProfiles_Click" Margin="0,0,0,8"/>
+                                                                </WrapPanel>
+                                                                <TextBox x:Name="TelegramInviteBox" IsReadOnly="True" Visibility="Collapsed" AutomationProperties.Name="{Binding TelegramInviteText}"/>
+                                                                <TextBlock x:Name="TelegramInviteHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="{Binding Visibility, ElementName=TelegramInviteBox}"/>
+                                                                <TextBlock x:Name="TelegramProfilesHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                                                <ListBox x:Name="TelegramGuestList" DisplayMemberPath="Name" MaxHeight="130" Margin="0,6,0,6" AutomationProperties.Name="{Binding TelegramProfilesTitle}"/>
+                                                                <Button Style="{StaticResource SecondaryButton}" Content="{Binding TelegramRevokeText}" Click="TelegramRevoke_Click" HorizontalAlignment="Left"/>
+                                                            </StackPanel>
+                                                        </Expander>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2" Visibility="{Binding HasTelegramPrimary, Converter={StaticResource BoolToVisibility}}">
+                                                        <TextBlock Text="{Binding TelegramPrimaryPreferencesText}" Style="{StaticResource FieldLabel}" Margin="0,0,0,8"/>
+                                                        <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TelegramEnabled}" IsEnabled="{Binding TelegramVerified}" Click="TelegramSettingChanged_Click" AutomationProperties.Name="{Binding EnableNotificationsText}"><TextBlock Text="{Binding EnableNotificationsText}" FontWeight="SemiBold"/></CheckBox>
+                                                        <TextBlock Text="{Binding SendEnabledHint}" Style="{StaticResource Caption}" Margin="28,2,0,0">
+                                                            <TextBlock.Visibility><Binding Path="TelegramVerified" Converter="{StaticResource InverseBoolean}"/></TextBlock.Visibility>
+                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding EventTypesText}" FontWeight="SemiBold" Margin="0,16,0,8"/>
+                                                        <ItemsControl ItemsSource="{Binding TelegramEventGroups}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <StackPanel Margin="0,0,0,10">
+                                                                        <TextBlock Text="{Binding CategoryName}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4"/>
+                                                                        <ItemsControl ItemsSource="{Binding Items}">
+                                                                            <ItemsControl.ItemTemplate>
+                                                                                <DataTemplate>
+                                                                                    <CheckBox IsChecked="{Binding IsEnabled}" Content="{Binding DisplayName}" Click="TelegramSettingChanged_Click" Margin="0,2"/>
+                                                                                </DataTemplate>
+                                                                            </ItemsControl.ItemTemplate>
+                                                                        </ItemsControl>
+                                                                    </StackPanel>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <TextBlock Text="{Binding StatusIntervalText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,4,0,6"/>
+                                                        <ComboBox ItemsSource="{Binding StatusIntervalOptions}" SelectedItem="{Binding SelectedTelegramStatusInterval}" DisplayMemberPath="Title" SelectionChanged="TelegramStatusInterval_SelectionChanged" AutomationProperties.Name="{Binding StatusIntervalText}"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </TabItem>
+                                <TabItem>
+                                    <TabItem.Header>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="16" Height="16" Margin="0,0,8,0">
+                                                <Path Fill="#5865F2" Stretch="Uniform" Data="M19.27 5.33C17.94 4.71 16.5 4.26 15 4a.09.09 0 0 0-.07.03c-.18.33-.39.76-.53 1.09a16.09 16.09 0 0 0-4.8 0c-.14-.34-.35-.76-.54-1.09-.01-.02-.04-.03-.07-.03-1.5.26-2.93.71-4.27 1.33-.01 0-.02.01-.03.02-2.72 4.07-3.47 8.03-3.1 11.95 0 .02.01.04.03.05 1.8 1.32 3.53 2.12 5.24 2.65.03.01.06 0 .07-.02.4-.55.76-1.13 1.07-1.74.02-.04 0-.08-.04-.09-.57-.22-1.11-.48-1.64-.78-.04-.02-.04-.08-.01-.11.11-.08.22-.17.33-.25.02-.02.05-.02.07-.01 3.44 1.57 7.15 1.57 10.55 0 .02-.01.05-.01.07.01.11.09.22.17.33.26.04.03.04.09-.01.11-.52.31-1.07.56-1.64.78-.04.01-.05.06-.04.09.32.61.68 1.19 1.07 1.74.03.01.06.02.09.01 1.72-.53 3.45-1.33 5.25-2.65.02-.01.03-.03.03-.05.44-4.53-.73-8.46-3.1-11.95-.01-.01-.02-.02-.04-.02zM8.52 14.91c-1.03 0-1.89-.95-1.89-2.12s.84-2.12 1.89-2.12c1.06 0 1.9.96 1.89 2.12 0 1.17-.84 2.12-1.89 2.12zm6.97 0c-1.03 0-1.89-.95-1.89-2.12s.84-2.12 1.89-2.12c1.06 0 1.9.96 1.89 2.12 0 1.17-.83 2.12-1.89 2.12z"/>
+                                            </Viewbox>
+                                            <TextBlock Text="Discord" VerticalAlignment="Center"/>
+                                            <TextBlock Text="  ●" Foreground="{DynamicResource SuccessBrush}" FontWeight="Bold" Visibility="{Binding DiscordEnabled, Converter={StaticResource BoolToVisibility}}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </TabItem.Header>
+                                    <Border Style="{StaticResource SettingsSection}" Margin="0,16,0,0">
+                                        <StackPanel>
+                                            <DockPanel>
+                                                <Border DockPanel.Dock="Right" BorderBrush="{Binding DiscordHealthColor}" BorderThickness="1" CornerRadius="10" Padding="10,3" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DiscordHealthText}" Foreground="{Binding DiscordHealthColor}" FontWeight="SemiBold" FontSize="11"/>
+                                                </Border>
+                                                <TextBlock Text="Discord" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding DiscordSetupHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0"/>
+                                                <Grid Margin="0,16,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="20"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding NotificationModeText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,6"/>
+                                                        <ComboBox ItemsSource="{Binding DiscordModeOptions}" SelectedItem="{Binding SelectedDiscordMode}" DisplayMemberPath="Title" SelectionChanged="DiscordMode_SelectionChanged" AutomationProperties.Name="{Binding NotificationModeText}"/>
+                                                        <TextBlock Text="{Binding DiscordSecretLabel}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,14,0,6"/>
+                                                        <PasswordBox x:Name="DiscordSecretBox" AutomationProperties.Name="{Binding DiscordSecretLabel}"/>
+                                                        <TextBlock Text="{Binding DiscordSecretState}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                                                        <StackPanel Visibility="{Binding IsDiscordBotMode, Converter={StaticResource BoolToVisibility}}">
+                                                            <TextBlock Text="{Binding DiscordChannelIdText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,14,0,6"/>
+                                                            <TextBox Text="{Binding DiscordChannelId, UpdateSourceTrigger=PropertyChanged}" LostFocus="DiscordDestinationChanged_Click" AutomationProperties.Name="{Binding DiscordChannelIdText}"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                                                            <Button Style="{StaticResource PrimaryButton}" Content="{Binding TestShortText}" ToolTip="{Binding TestNotificationText}" Click="TestDiscord_Click"/>
+                                                            <Button Style="{StaticResource SecondaryButton}" Content="{Binding DeleteSecretText}" Click="DeleteDiscordSecret_Click" Margin="8,0,0,0"/>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding DiscordNotificationStatus}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DiscordEnabled}" IsEnabled="{Binding DiscordVerified}" Click="DiscordSettingChanged_Click" AutomationProperties.Name="{Binding EnableNotificationsText}"><TextBlock Text="{Binding EnableNotificationsText}" FontWeight="SemiBold"/></CheckBox>
+                                                        <TextBlock Text="{Binding SendEnabledHint}" Style="{StaticResource Caption}" Margin="28,2,0,0">
+                                                            <TextBlock.Visibility><Binding Path="DiscordVerified" Converter="{StaticResource InverseBoolean}"/></TextBlock.Visibility>
+                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding EventTypesText}" FontWeight="SemiBold" Margin="0,16,0,8"/>
+                                                        <ItemsControl ItemsSource="{Binding DiscordEventGroups}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <StackPanel Margin="0,0,0,10">
+                                                                        <TextBlock Text="{Binding CategoryName}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4"/>
+                                                                        <ItemsControl ItemsSource="{Binding Items}">
+                                                                            <ItemsControl.ItemTemplate>
+                                                                                <DataTemplate>
+                                                                                    <CheckBox IsChecked="{Binding IsEnabled}" Content="{Binding DisplayName}" Click="DiscordSettingChanged_Click" Margin="0,2"/>
+                                                                                </DataTemplate>
+                                                                            </ItemsControl.ItemTemplate>
+                                                                        </ItemsControl>
+                                                                    </StackPanel>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <TextBlock Text="{Binding StatusIntervalText}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,4,0,6"/>
+                                                        <ComboBox ItemsSource="{Binding StatusIntervalOptions}" SelectedItem="{Binding SelectedDiscordStatusInterval}" DisplayMemberPath="Title" SelectionChanged="DiscordStatusInterval_SelectionChanged" AutomationProperties.Name="{Binding StatusIntervalText}"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </TabItem>
+                            </TabControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- Data & Recovery Settings -->
+                <TabItem Header="{DynamicResource SettingsData}" AutomationProperties.Name="{DynamicResource SettingsData}">
+                    <ScrollViewer DataContext="{Binding Data}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Padding="0,20,10,0">
+                    <StackPanel MaxWidth="760" HorizontalAlignment="Stretch">
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding DataAndBackupText}" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="{Binding DataAndBackupHelpText}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,16"/>
+                                <WrapPanel>
+                                    <Button Style="{StaticResource PrimaryButton}" Content="{Binding TransferProfilesText}" Click="TransferProfiles_Click" Margin="0,0,10,10"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource ExportAllAccounts}" Click="ExportAllPackage_Click" Margin="0,0,10,10"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource ExportSelectedAccounts}" Click="ExportSelectedPackage_Click" Margin="0,0,10,10"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource ImportPackage}" Click="ImportPackage_Click" Margin="0,0,10,10"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding DataExportTitle}" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="{Binding DataExportHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,16"/>
+                                <WrapPanel>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding ExportUsageCsvText}" Click="ExportUsageCsv_Click" Margin="0,0,10,10"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding ExportSwitchLogCsvText}" Click="ExportSwitchLogCsv_Click" Margin="0,0,10,10"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding ExportAllJsonText}" Click="ExportAllJson_Click" Margin="0,0,10,10"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsSection}"><StackPanel>
+                            <TextBlock Text="{Binding DataRecoveryText}" Style="{StaticResource SectionTitle}"/>
+                            <TextBlock Text="{DynamicResource RecoveryHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,14"/>
+                            <TextBlock Text="{Binding CredentialStoreFullState}" Style="{StaticResource Caption}" FontWeight="Medium" Margin="0,0,0,14"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource ConfigureStorage}" Click="ConfigureStorage_Click"/>
+                                <Button Style="{StaticResource SecondaryButton}" Content="{Binding ImportText}" Click="Import_Click" Margin="10,0,0,0"/>
+                                <Button Style="{StaticResource SecondaryButton}" Content="{Binding RestoreText}" Click="Restore_Click" Margin="10,0,0,0"/>
+                            </StackPanel>
+                        </StackPanel></Border>
+                    </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- History -->
+                <TabItem Header="{DynamicResource SettingsHistory}" AutomationProperties.Name="{DynamicResource SettingsHistory}">
+                    <Grid DataContext="{Binding Data}" Margin="0,20,0,0">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding History}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource SettingsRow}" Margin="0,0,0,8" Padding="12,9">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border Background="{Binding BadgeBackground}" BorderBrush="{Binding BadgeBorder}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,12,0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding BadgeText}" Foreground="{Binding BadgeForeground}" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <TextBlock Grid.Column="1" Text="{Binding Message}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding OccurredAt, StringFormat={}{0:dd MMM, HH:mm}}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <TextBlock Text="{Binding HistoryEmptyText}" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding History.Count, Converter={StaticResource BoolToVisibility}}"/>
+                    </Grid>
+                </TabItem>
+
+                <!-- Advanced Settings -->
+                <TabItem Header="{DynamicResource SettingsAdvanced}" AutomationProperties.Name="{DynamicResource SettingsAdvanced}">
+                    <ScrollViewer DataContext="{Binding Advanced}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Padding="0,20,10,0">
+                    <StackPanel MaxWidth="760" HorizontalAlignment="Stretch">
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding DatabaseMaintenanceTitle}" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="{Binding DatabaseMaintenanceHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,16"/>
+                                <WrapPanel>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding CheckIntegrityText}" Click="CheckIntegrity_Click" Margin="0,0,10,10"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding VacuumDatabaseText}" Click="VacuumDatabase_Click" Margin="0,0,10,10"/>
+                                </WrapPanel>
+                                <TextBlock Text="{Binding IntegrityStatus}" Style="{StaticResource Caption}" Foreground="{DynamicResource FocusBrush}" Margin="0,6,0,0" Visibility="{Binding IntegrityStatus.Length, Converter={StaticResource BoolToVisibility}}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding DiagnosticsTitle}" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="{Binding DiagnosticsHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,14"/>
+                                <TextBlock Text="{Binding AppDataPathLabel}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,4"/>
+                                <TextBlock Text="{Binding AppDbPathLabel}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,14"/>
+                                <WrapPanel>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding CopyDiagnosticsText}" Click="CopyDiagnostics_Click" Margin="0,0,10,10"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding OpenDataFolderText}" Click="OpenDataFolder_Click" Margin="0,0,10,10"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding OpenLogsFolderText}" Click="OpenLogsFolder_Click" Margin="0,0,10,10"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding LocalDataResetTitle}" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="{Binding LocalDataResetHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,16"/>
+                                <WrapPanel>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding ResetUsageHistoryText}" Click="ResetUsageHistory_Click" Margin="0,0,10,10"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding ClearSwitchHistoryText}" Click="ClearHistory_Click" Margin="0,0,10,10"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+            </Grid>
+
+            <Border Grid.Row="1" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="0,1,0,0" Padding="18,0">
+                <Grid VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource FocusBrush}" Margin="0,0,7,0" VerticalAlignment="Center" Style="{StaticResource SpinningIcon}" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}"/>
+                        <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <ProgressBar Grid.Column="1" Width="110" Height="4" IsIndeterminate="True" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Border Grid.ColumnSpan="2" Background="#70000000" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" Panel.ZIndex="3000" Focusable="False">
+            <Border Background="{DynamicResource WindowBrush}" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="1.5" CornerRadius="14" Padding="28,22" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440" MinWidth="280">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="32" Opacity="0.55" ShadowDepth="4" Direction="270" Color="#000000"/>
+                </Border.Effect>
+                <StackPanel HorizontalAlignment="Center">
+                    <Grid Width="44" Height="44" HorizontalAlignment="Center" Margin="0,0,0,14">
+                        <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="28" Foreground="{DynamicResource FocusBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource SpinningIcon}"/>
+                    </Grid>
+                    <TextBlock Text="{Binding StatusMessage}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextBrush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="380"/>
+                    <ProgressBar IsIndeterminate="True" Height="3.5" Margin="0,14,0,0" Width="200" Background="{DynamicResource ControlBrush}" Foreground="{DynamicResource FocusBrush}" BorderThickness="0"/>
+                </StackPanel>
+            </Border>
+        </Border>
+    </Grid>
+</Window>

@@ -1,0 +1,92 @@
+<div align="center">
+
+# Agent Switcher
+
+**Switch between Codex, Claude and Antigravity IDE accounts from the Windows tray and see how much quota each account has left.**
+
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4)](#download)
+[![Built with .NET 8 and WPF](https://img.shields.io/badge/.NET%208-WPF-512BD4)](#build-from-source)
+[![License](https://img.shields.io/badge/license-MIT-2EA043)](LICENSE)
+
+[Download](#download) · [Quick start](#quick-start) · [Features](#features) · [Move to another PC](#move-to-another-pc) · [Build from source](#build-from-source) · [Русский](README.ru.md)
+
+</div>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/accounts-dark.png">
+  <img src="docs/images/accounts-light.png" alt="Three sample Codex accounts sorted by remaining five-hour quota. Work has 100% left, Personal has 21%, and Research has reached its limit.">
+</picture>
+
+## Download
+
+1. Open [GitHub Releases](https://github.com/smilekritik/ai_switcher/releases) and look for `AgentSwitcher-v…-win-x64.zip` under **Assets**. If no build is available, [build from source](#build-from-source).
+2. Extract the ZIP and run `AgentSwitcher.exe`. The app includes the .NET runtime. It runs on Windows 10 (build 19041 or newer) and Windows 11, x64.
+3. In **Settings → General**, turn off providers you don't use. The interface supports English and Russian and follows the Windows theme by default.
+
+## Quick start
+
+1. Sign in to your coding tool as usual. Open its tab in Agent Switcher under the same Windows user.
+2. On the **Signed in on this PC** card, click **Save account**. You can see the current account's limits before saving it. Saving lets you switch back later.
+3. To add another account, choose **Add account** and review the prompt. After signing in, return to the same tab and save the new account. Use **⋮ → Edit account** to give it a recognizable name.
+4. Click **Switch** or select an account from the tray. Check the active marker before starting work.
+
+> [!IMPORTANT]
+> Save your work before switching or starting another sign-in. Agent Switcher may close the provider app to save its current session. You can change whether it reopens after switching in **Settings → General**.
+
+**Want two Codex windows?** Use **⋮ → Open Codex separately**. This experimental option starts the Windows desktop app with a separate data folder for that profile. Sign in the first time and check the account in the new window. Subsequent launches reuse its settings and history. The regular **Switch** button still changes the main session.
+
+## Features
+
+| Task | Where to find it |
+| --- | --- |
+| Pick an account | By default, accounts with quota left in both windows come first, sorted by five-hour quota and then weekly quota. **Settings → General → Account order in the app and tray** also offers weekly quota, active first, name and recent use. |
+| Check limits | Cards show remaining percentages and reset times. Antigravity needs the IDE open to read fresh limits. Codex also shows saved resets when available. |
+| Track a subscription | If the provider doesn't report an end date, set it in **⋮ → Edit account**. Clear the date to return to automatic detection. |
+| Control detection | Turn off **Automatically track new accounts on this PC** under **Settings → General**. Use **Save current session** to add an unsaved sign-in manually. |
+| Review usage | **Analytics** charts quota over time. **Statistics** summarizes estimated active time and switches. Estimates depend on local usage history. |
+| Automate switching | **Settings → Automation** controls background refresh and Auto-Failover. Auto-Failover is off by default. Keep automatic refresh enabled if you use it. |
+| Connect a gateway | **API gateways** manages OpenAI- and Anthropic-compatible connections. Balance reporting depends on the configured endpoint. |
+
+### Notifications
+
+Open **Settings → Notifications** to configure desktop, Telegram or Discord alerts. For Telegram, enter your BotFather token and click **Test**. Under **Access to this PC**, choose **Create code** and send the displayed `/join` command to your bot in a private chat. Each invite works once.
+
+Use `/limits` to see the latest readings and `/settings` to choose accounts, events and scheduled reports. Only invite people who should see this information. The bot works while Agent Switcher is running, including in the tray.
+
+## Move to another PC
+
+1. On the source PC, open **Settings → Data & Recovery → Transfer profiles to another PC**. Choose profiles and set a password for the `.agpack` file.
+2. On the destination PC, choose **Import from .agpack**, enter the password and review the list. Leave **New only** selected to keep existing profiles unchanged.
+3. Sign in on the destination PC and click **Refresh usage**. Profile transfer excludes sessions, notes and API keys.
+
+**Export all accounts** and **Export selected accounts** create encrypted backups that can contain working sessions and API keys. Treat those archives as sensitive and keep the password separate.
+
+## Local data and updates
+
+- `%LOCALAPPDATA%\AgentSwitcher\` contains account settings (`app.db`), activity and usage history (`usage.db`), the session vault, backups and separate Codex data folders. Windows DPAPI protects saved credentials for the current Windows user.
+- `%USERPROFILE%\.agentswitcher\state.json` contains names, email addresses, account IDs and quota summaries for editor integration. Keep it private.
+- The app checks [GitHub Releases](https://github.com/smilekritik/ai_switcher/releases) at startup and every seven days while running. **Update available** opens the release page. Quit from the tray before replacing the executable. Downloads and installation are manual.
+
+## Build from source
+
+Use Windows and the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+
+```powershell
+git clone https://github.com/smilekritik/ai_switcher.git
+cd ai_switcher
+dotnet build AgentSwitcher.sln
+dotnet test AgentSwitcher.sln --no-build
+dotnet run --project src/AgentSwitcher.App
+```
+
+To produce the self-contained Windows ZIP in `publish\`, run `.\scripts\package-release.ps1 -Version 1.0.0`. The script runs the tests before packaging. See [Contributing](CONTRIBUTING.md) for release tags and checks.
+
+The CLI builds separately. Try `dotnet run --project src/AgentSwitcher.Cli -- --help` for commands. The [VS Code and Cursor extension](https://github.com/smilekritik/ai_switcher/tree/main/extensions/vscode-agentswitcher) uses `as.exe` on your PATH.
+
+## Troubleshooting
+
+- **No account appears.** Check provider tracking, confirm you're signed in under the same Windows user and click **Refresh usage**. For a custom Codex folder, check **Codex Home** in General settings.
+- **Limits are missing.** Check the last refresh time and sign in again if prompted. Provider endpoints can change. Open Antigravity IDE to refresh its active account.
+- **No update appears.** Check your installed version in **About**. Only a newer, publicly readable stable release triggers a prompt.
+
+Agent Switcher is an independent project. [MIT license](LICENSE) · [Report a security issue](SECURITY.md)

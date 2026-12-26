@@ -1,0 +1,62 @@
+﻿<Window x:Class="AgentSwitcher.App.SafeSwitchDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource SafeSwitchingTitle}" Icon="Assets/AgentSwitcher.ico"
+        Width="480" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource WindowBrush}" Foreground="{DynamicResource TextBrush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI" UseLayoutRounding="True">
+    <Grid Background="{DynamicResource WindowBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Margin="28,26,28,24">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="52"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Width="40" Height="40" VerticalAlignment="Top"
+                    Background="{DynamicResource RowBrush}" BorderBrush="{DynamicResource SoftBorderBrush}"
+                    BorderThickness="1" CornerRadius="8">
+                <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets" FontSize="18"
+                           Foreground="{DynamicResource WarningBrush}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+
+            <StackPanel Grid.Column="1">
+                <TextBlock Text="{DynamicResource SafeSwitchingTitle}" FontSize="20"
+                           FontWeight="SemiBold" Margin="0,-2,0,8"/>
+                <TextBlock x:Name="MessageText" Foreground="{DynamicResource SecondaryTextBrush}"
+                           TextWrapping="Wrap" LineHeight="20"/>
+
+                <Border Background="{DynamicResource RowBrush}" BorderBrush="{DynamicResource SoftBorderBrush}"
+                        BorderThickness="1" CornerRadius="7" Padding="12,10" Margin="0,18,0,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="22"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets"
+                                   Foreground="{DynamicResource SuccessBrush}" Margin="0,1,0,0"/>
+                        <TextBlock Grid.Column="1" Text="{DynamicResource SafeSwitchingHelp}"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap" FontSize="11" LineHeight="17"/>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="1" BorderBrush="{DynamicResource SoftBorderBrush}" BorderThickness="0,1,0,0"
+                Background="{DynamicResource MainSurfaceBrush}" Padding="28,16">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource Cancel}"
+                        MinWidth="104" IsCancel="True"/>
+                <Button Style="{StaticResource PrimaryButton}" Content="{DynamicResource Continue}"
+                        MinWidth="118" Margin="8,0,0,0" IsDefault="True" Click="Continue_Click"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

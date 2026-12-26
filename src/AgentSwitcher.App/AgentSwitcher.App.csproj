@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentSwitcher.Core\AgentSwitcher.Core.csproj" />
+    <ProjectReference Include="..\AgentSwitcher.Infrastructure\AgentSwitcher.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <AssemblyName>AgentSwitcher</AssemblyName>
+    <RootNamespace>AgentSwitcher.App</RootNamespace>
+    <Product>Agent Switcher</Product>
+    <ApplicationTitle>Agent Switcher</ApplicationTitle>
+    <Version>1.0.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <UpdateRepository Condition="'$(UpdateRepository)' == ''">smilekritik/ai_switcher</UpdateRepository>
+    <Company>Agent Switcher Contributors</Company>
+    <Authors>Agent Switcher Contributors</Authors>
+    <Copyright>Copyright (c) 2026 Agent Switcher Contributors</Copyright>
+    <Description>Windows desktop tray application for managing accounts, quota limits, and automatic failover across Codex, Claude and Antigravity IDE.</Description>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>Assets\AgentSwitcher.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="UpdateRepository" Value="$(UpdateRepository)" />
+    <Resource Include="Assets\AgentSwitcher.ico" />
+  </ItemGroup>
+
+</Project>

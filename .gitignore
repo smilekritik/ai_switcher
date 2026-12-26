@@ -1,0 +1,50 @@
+﻿## Build results
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+artifacts/
+publish/
+TestResults/
+*.log
+
+## Visual Studio & IDEs
+.vs/
+.vscode/
+.idea/
+*.user
+*.userosscache
+*.sln.docstates
+*.suo
+*.userprefs
+*.pidb
+*.booproj
+
+## Application & User Data (Security & Local Storage)
+app.db
+app.db-shm
+app.db-wal
+usage.db
+usage.db-shm
+usage.db-wal
+auth.json
+*.vscdb
+vault/
+backups/
+*.dpapi
+*.agpack
+.codex/
+.claude/
+.gemini/
+.agents/
+
+## OS Files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.BIN/
+
+## Local tooling
+*.code-workspace
+AGENTS.md
+skills-lock.json
