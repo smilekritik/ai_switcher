@@ -18,6 +18,9 @@ public partial class PackageImportPreviewDialog : Window
         public string DisplayName => Item.Profile.DisplayName;
         public string MaskedEmail { get; }
         public bool HasEmail => !string.IsNullOrWhiteSpace(Item.Profile.Email);
+        public string SessionText => Item.HasCredentials
+            ? L10n.T("Сессия в файле", "Saved session included")
+            : L10n.T("Без сессии", "No saved session");
         public string? ConflictReason => Item.ConflictReason;
         public bool HasConflictReason => !string.IsNullOrWhiteSpace(Item.ConflictReason);
 
@@ -41,15 +44,17 @@ public partial class PackageImportPreviewDialog : Window
         public ProfileImportDisplayItem(PackageProfilePreviewItem item, bool showFullEmail)
         {
             Item = item;
-            _isSelected = item.ConflictStatus == ProfileImportConflictStatus.NewAccount;
+            _isSelected = item.ConflictStatus == ProfileImportConflictStatus.NewAccount || item.CanRestoreSession;
             MaskedEmail = IdentityMasker.FormatEmail(item.Profile.Email, showFullEmail);
 
             switch (item.ConflictStatus)
             {
                 case ProfileImportConflictStatus.SameRealAccount:
-                    BadgeText = L10n.T("Уже есть", "Already exists");
-                    BadgeBackground = new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 66, 133, 244)); // Semi-transparent Accent
-                    BadgeForeground = (Brush)Application.Current.FindResource("AccentBrush");
+                    BadgeText = item.CanRestoreSession
+                        ? L10n.T("Восстановить вход", "Restore session")
+                        : L10n.T("Уже есть", "Already exists");
+                    BadgeBackground = (Brush)Application.Current.FindResource("ControlBrush");
+                    BadgeForeground = (Brush)Application.Current.FindResource(item.CanRestoreSession ? "FocusBrush" : "SecondaryTextBrush");
                     break;
                 case ProfileImportConflictStatus.Conflict:
                     BadgeText = L10n.T("Конфликт / Внимание", "Conflict / Ambiguous");
@@ -107,10 +112,20 @@ public partial class PackageImportPreviewDialog : Window
         InitializeComponent();
 
         Title = L10n.T("Предпросмотр импорта пакета", "Package Import Preview");
-        DialogTitleText.Text = L10n.T("Содержимое пакета .agpack", "Package .agpack Contents");
+        DialogTitleText.Text = L10n.T("Импорт аккаунтов", "Import accounts");
+        var sessionCount = preview.Profiles.Count(p => p.HasCredentials);
         DialogHelpText.Text = L10n.T(
-            "Выбраны только новые аккаунты. Если отметить существующие вручную, они обновятся.",
-            "Only new accounts are selected. Selecting existing accounts manually will update them.");
+            $"Аккаунтов в файле — {preview.Profiles.Count}. Сохранённых сессий — {sessionCount}.",
+            $"The file contains {preview.Profiles.Count} accounts and {sessionCount} saved sessions.");
+        if (sessionCount < preview.Profiles.Count)
+            DialogHelpText.Text += L10n.T(" Для новых аккаунтов без сессии потребуется вход.",
+                " New accounts without a session will require sign-in.");
+        if (preview.Profiles.Any(p => p.CanRestoreSession))
+            DialogHelpText.Text += L10n.T(" Для ранее добавленных профилей без сессии выбран режим «Восстановить вход».",
+                " Restore session is selected for matching profiles without a local session.");
+        if (preview.Profiles.Any(p => p.ConflictStatus == ProfileImportConflictStatus.SameRealAccount && !p.CanRestoreSession))
+            DialogHelpText.Text += L10n.T(" Выбор «Уже есть» обновит профиль и заменит его сессию, если она есть в файле.",
+                " Selecting an existing account updates its profile and replaces its session if the file includes one.");
 
         FormatLabel.Text = L10n.T("Формат: ", "Format: ");
         DateLabel.Text = L10n.T("Дата: ", "Date: ");
@@ -181,7 +196,10 @@ public partial class PackageImportPreviewDialog : Window
         ImportOptions = new PackageImportOptions(
             SelectedProfileIds: selectedProfiles,
             SelectedApiConnectionIds: selectedApis,
-            UpdateExistingProfiles: _profileItems.Any(x => x.IsSelected && x.Item.ConflictStatus != ProfileImportConflictStatus.NewAccount));
+            UpdateExistingProfiles: _profileItems.Any(x => x.IsSelected && !x.Item.CanRestoreSession &&
+                x.Item.ConflictStatus != ProfileImportConflictStatus.NewAccount),
+            RestoreMissingSessionIds: _profileItems.Where(x => x.IsSelected && x.Item.CanRestoreSession)
+                .Select(x => x.Item.Profile.Id).ToList());
 
         DialogResult = true;
     }

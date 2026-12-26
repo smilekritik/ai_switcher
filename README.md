@@ -82,11 +82,10 @@ Create a separate code for each person. Use **Revoke access** to disconnect some
 
 ## Move to another PC
 
-1. On the source PC, open **Settings → Data & Recovery → Transfer profiles to another PC**. Choose profiles and set a password for the `.agpack` file.
-2. On the destination PC, choose **Import from .agpack**, enter the password and review the list. Leave **New only** selected to keep existing profiles unchanged.
-3. Sign in on the destination PC and click **Refresh usage**. Profile transfer excludes sessions, notes and API keys.
-
-**Export all accounts** and **Export selected accounts** create encrypted backups that can contain working sessions and API keys. Treat those archives as sensitive and keep the password separate.
+1. On the source PC, open **Settings → Data & Recovery → Export accounts**. Choose all or selected accounts. Leave **Saved sessions and notes** checked. API gateways and keys are optional and off by default.
+2. Set a strong, unique file password, choose **Save as…** and check the saved session count. Transfer the encrypted `.agpack` file privately. Anyone with the file and password can use the sessions.
+3. On the other PC, open **Settings → Data & Recovery → Import from file**. Enter the password and review the accounts. The default selection adds new accounts and restores missing sessions for matching profiles. Existing sessions stay untouched unless you explicitly select their profiles.
+4. Confirm the import, choose **Switch** on the account you want to use and refresh usage. Import leaves the current account active. A missing, expired or rejected session will require sign-in.
 
 ## Local data and updates
 

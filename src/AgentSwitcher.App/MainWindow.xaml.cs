@@ -1831,15 +1831,8 @@ public partial class MainWindow : Window
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
-    private async void ExportAllPackage_Click(object sender, RoutedEventArgs e)
-    {
+    private async void ExportPackage_Click(object sender, RoutedEventArgs e) =>
         await RunExportPackageWorkflowAsync(null);
-    }
-
-    private async void ExportSelectedPackage_Click(object sender, RoutedEventArgs e)
-    {
-        await RunExportPackageWorkflowAsync(null, forceSelectedScope: true);
-    }
 
     private async void ExportSingleAccount_Click(object sender, RoutedEventArgs e)
     {
@@ -1849,10 +1842,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void TransferProfiles_Click(object sender, RoutedEventArgs e) =>
-        await RunExportPackageWorkflowAsync(null, profilesOnly: true);
-
-    private async Task RunExportPackageWorkflowAsync(Guid? preselectedProfileId, string? accountName = null, bool forceSelectedScope = false, bool profilesOnly = false)
+    private async Task RunExportPackageWorkflowAsync(Guid? preselectedProfileId, string? accountName = null)
     {
         var profiles = (await _viewModel.Repository.GetProfilesAsync()).ToList();
         if (profiles.Count == 0)
@@ -1861,32 +1851,33 @@ public partial class MainWindow : Window
             return;
         }
 
+        var exportDialog = new PackageExportDialog(profiles, preselectedProfileId, _viewModel.GeneralSettings.ShowFullEmailAddresses) { Owner = this };
+        if (exportDialog.ShowDialog() != true) return;
+
         var saveDialog = new Microsoft.Win32.SaveFileDialog
         {
             Filter = "AgentSwitcher Package (*.agpack)|*.agpack",
-            FileName = string.IsNullOrWhiteSpace(accountName)
-                ? $"agentswitcher-backup-{DateTime.Now:yyyy-MM-dd}.agpack"
+            FileName = string.IsNullOrWhiteSpace(accountName) || exportDialog.ExportOptions.ProfileIds is not { Count: 1 }
+                ? $"agentswitcher-accounts-{DateTime.Now:yyyy-MM-dd-HHmm}.agpack"
                 : $"agentswitcher-{accountName.Replace(" ", "_")}-{DateTime.Now:yyyy-MM-dd}.agpack",
             Title = L10n.T("Экспорт профилей в .agpack", "Export profiles to .agpack")
         };
 
         if (saveDialog.ShowDialog(this) != true) return;
 
-        var exportDialog = new PackageExportDialog(profiles, preselectedProfileId, showFullEmail: _viewModel.GeneralSettings.ShowFullEmailAddresses, profilesOnly: profilesOnly) { Owner = this };
-        if (forceSelectedScope && exportDialog.ScopeSelectedRadio != null)
-        {
-            exportDialog.ScopeSelectedRadio.IsChecked = true;
-        }
-
-        if (exportDialog.ShowDialog() != true) return;
-
         _viewModel.IsBusy = true;
         _viewModel.StatusMessage = L10n.T("Экспорт профилей в зашифрованный пакет...", "Exporting profiles to encrypted package...");
         try
         {
-            await _viewModel.Data.PackageService.ExportPackageFileAsync(saveDialog.FileName, exportDialog.Password, exportDialog.ExportOptions);
-            _viewModel.StatusMessage = L10n.T("Экспорт завершён успешно", "Export completed successfully");
-            AppDialog.ShowInfo(L10n.T($"Зашифрованный пакет успешно экспортирован:{Environment.NewLine}{saveDialog.FileName}", $"Encrypted package exported successfully:{Environment.NewLine}{saveDialog.FileName}"), "Agent Switcher", this);
+            var summary = await _viewModel.Data.PackageService.ExportPackageFileAsync(saveDialog.FileName, exportDialog.Password, exportDialog.ExportOptions);
+            _viewModel.StatusMessage = L10n.T(
+                $"Экспортировано аккаунтов — {summary.ProfileCount}. Сохранённых сессий — {summary.SessionCount}.",
+                $"Exported {summary.ProfileCount} accounts with {summary.SessionCount} saved sessions.");
+            var message = _viewModel.StatusMessage + Environment.NewLine + saveDialog.FileName;
+            if (summary.SessionCount < summary.ProfileCount)
+                message += Environment.NewLine + L10n.T("Для аккаунтов без сессии на другом ПК потребуется вход.",
+                    "Accounts without a saved session will need sign-in on the other PC.");
+            AppDialog.ShowInfo(message, "Agent Switcher", this);
         }
         catch (Exception ex)
         {
@@ -1908,7 +1899,7 @@ public partial class MainWindow : Window
 
         if (openDialog.ShowDialog(this) != true) return;
 
-        var pwdDialog = new PasswordPromptDialog(isExport: false) { Owner = this };
+        var pwdDialog = new PasswordPromptDialog { Owner = this };
         if (pwdDialog.ShowDialog() != true) return;
 
         _viewModel.IsBusy = true;
@@ -1930,6 +1921,7 @@ public partial class MainWindow : Window
             await _viewModel.Data.ReloadHistoryAsync();
 
             var imported = result.ProfileResults.Count(x => x.Success && x.ActionTaken != "Skipped");
+            var restored = result.ProfileResults.Count(x => x.ActionTaken == "Restored");
             var skipped = result.ProfileResults.Count(x => x.ActionTaken == "Skipped");
             _viewModel.StatusMessage = L10n.T($"Импортировано профилей — {imported}. Пропущено — {skipped}.",
                 $"Profiles imported — {imported}. Skipped — {skipped}.");
@@ -1942,6 +1934,8 @@ public partial class MainWindow : Window
                 var details = result.ApiResults.Count > 0
                     ? L10n.T($" Импортировано API-шлюзов — {result.ApiResults.Count}.", $" API connections imported — {result.ApiResults.Count}.")
                     : "";
+                if (restored > 0)
+                    details += L10n.T($" Восстановлено сессий — {restored}.", $" Restored {restored} missing sessions.");
                 if (preview.Profiles.Any(x => !x.HasCredentials && result.ProfileResults.Any(r => r.Id == x.Profile.Id && r.ActionTaken == "Created")))
                     details += L10n.T(" Для профилей без сохранённой сессии нажмите «Войти».", " Use Sign in for profiles without a saved session.");
                 AppDialog.ShowInfo(_viewModel.StatusMessage + details, "Agent Switcher", this);

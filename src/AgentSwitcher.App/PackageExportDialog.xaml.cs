@@ -46,38 +46,32 @@ public partial class PackageExportDialog : Window
     public string Password { get; private set; } = "";
     public PackageExportOptions ExportOptions { get; private set; } = new();
 
-    private readonly bool _profilesOnly;
-
-    public PackageExportDialog(IReadOnlyList<AccountProfile> profiles, Guid? preselectedProfileId = null, bool showFullEmail = false, bool profilesOnly = false)
+    public PackageExportDialog(IReadOnlyList<AccountProfile> profiles, Guid? preselectedProfileId = null, bool showFullEmail = false)
     {
         InitializeComponent();
 
         Title = L10n.T("Экспорт зашифрованного пакета (.agpack)", "Export Encrypted Package (.agpack)");
-        DialogTitleText.Text = L10n.T("Экспорт профилей и сессий", "Export Profiles & Sessions");
+        DialogTitleText.Text = L10n.Get("ExportPackage");
         DialogHelpText.Text = L10n.T(
-            "Профили, сохраненные сессии и API-шлюзы будут защищены алгоритмом AES-256-GCM (PBKDF2 600K).",
-            "Profiles, saved sessions, and API gateways will be protected with AES-256-GCM (PBKDF2 600K).");
+            "Для переноса на другой ПК оставьте сессии включёнными. Храните пароль отдельно от файла .agpack.",
+            "Keep saved sessions enabled to move accounts to another PC. Store the password separately from the .agpack file.");
 
-        ScopeLabel.Text = L10n.T("Область экспорта", "Export Scope");
-        ScopeAllRadio.Content = L10n.T("Все аккаунты", "All accounts");
-        ScopeSelectedRadio.Content = L10n.T("Выбранные аккаунты", "Selected accounts");
+        ScopeAllRadio.Content = L10n.Get("ExportScopeAll");
+        ScopeSelectedRadio.Content = L10n.Get("ExportScopeSelected");
 
-        IncludeApiText.Text = L10n.T("Включить API-шлюзы", "Include API connections");
-        IncludeApiHelpText.Text = L10n.T("Включить настройки и защищенные ключи API-шлюзов в пакет", "Include API gateway settings and encrypted credentials in the package");
+        IncludeSessionsText.Text = L10n.T("Сохранённые сессии и заметки", "Saved sessions and notes");
+        IncludeSessionsHelpText.Text = L10n.T(
+            "С действующей сессией можно переключиться без входа. Снимите галочку, чтобы сохранить только список аккаунтов.",
+            "Valid sessions let you switch without signing in again. Uncheck to save only the account list.");
+        IncludeApiText.Text = L10n.T("API-шлюзы и ключи", "API gateways and keys");
+        IncludeApiHelpText.Text = L10n.T("Добавить все API-шлюзы независимо от выбора аккаунтов.", "Include all gateways regardless of the accounts selected.");
+        WeakPasswordHint.Text = L10n.T("Короткий пароль легко угадать. Не передавайте файл другим людям.",
+            "Short passwords are easy to guess. Keep this file private.");
 
-        PasswordLabel.Text = L10n.T("Мастер-пароль", "Master password");
+        PasswordLabel.Text = L10n.T("Пароль файла", "File password");
         ConfirmLabel.Text = L10n.T("Подтверждение пароля", "Confirm password");
         CancelButton.Content = L10n.T("Отмена", "Cancel");
-        SubmitButton.Content = L10n.T("Экспортировать", "Export");
-        _profilesOnly = profilesOnly;
-        if (profilesOnly)
-        {
-            DialogTitleText.Text = L10n.T("Перенос аккаунтов на другой ПК", "Move accounts to another PC");
-            DialogHelpText.Text = L10n.T(
-                "Список профилей защищён паролем. На другом ПК выберите «Импорт», откройте файл .agpack и войдите в новые аккаунты. Сессии, заметки и ключи не копируются.",
-                "Open this password-protected .agpack via Import on the other PC and sign in to the new accounts. Sessions, notes and keys are excluded.");
-            IncludeApiCheckbox.Visibility = Visibility.Collapsed;
-        }
+        SubmitButton.Content = L10n.T("Сохранить как…", "Save as…");
 
         foreach (var p in profiles)
         {
@@ -104,18 +98,20 @@ public partial class PackageExportDialog : Window
         }
     }
 
+    private void Sessions_Unchecked(object sender, RoutedEventArgs e) => IncludeApiCheckbox.IsChecked = false;
+
+    private void Password_Changed(object sender, RoutedEventArgs e)
+    {
+        using var password = PasswordInput.SecurePassword;
+        WeakPasswordHint.Visibility = password.Length is > 0 and < 12 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void Submit_Click(object sender, RoutedEventArgs e)
     {
         var pwd = PasswordInput.Password;
         if (string.IsNullOrWhiteSpace(pwd))
         {
             ShowError(L10n.T("Пароль не может быть пустым.", "Password cannot be empty."));
-            return;
-        }
-
-        if (pwd.Length < 6)
-        {
-            ShowError(L10n.T("Пароль должен содержать минимум 6 символов.", "Password must be at least 6 characters long."));
             return;
         }
 
@@ -139,8 +135,8 @@ public partial class PackageExportDialog : Window
         Password = pwd;
         ExportOptions = new PackageExportOptions(
             ProfileIds: selectedIds,
-            IncludeApiConnections: IncludeApiCheckbox.IsChecked == true,
-            ProfilesOnly: _profilesOnly);
+            IncludeApiConnections: IncludeSessionsCheckbox.IsChecked == true && IncludeApiCheckbox.IsChecked == true,
+            ProfilesOnly: IncludeSessionsCheckbox.IsChecked != true);
 
         DialogResult = true;
     }

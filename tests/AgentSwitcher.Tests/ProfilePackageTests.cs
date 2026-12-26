@@ -619,11 +619,17 @@ public sealed class ProfilePackageTests : IDisposable
 
         const string pwd = "PassScope123!";
 
+        var bytesNone = await env.packageService.ExportPackageBytesAsync(pwd, new PackageExportOptions(ProfileIds: []));
+        var decNone = ProfilePackageService.DecryptPackage(bytesNone, pwd);
+        Assert.Empty(decNone.Dto.Profiles);
+        Assert.Empty(decNone.Dto.Credentials);
+
         var bytesOne = await env.packageService.ExportPackageBytesAsync(pwd, new PackageExportOptions(ProfileIds: [p2.Id]));
         var decOne = ProfilePackageService.DecryptPackage(bytesOne, pwd);
         Assert.Single(decOne.Dto.Profiles);
         Assert.Equal(p2.Id, decOne.Dto.Profiles[0].Id);
         Assert.Equal("Claude User", decOne.Dto.Profiles[0].DisplayName);
+        Assert.Equal(p2.Id.ToString(), Assert.Single(decOne.Dto.Credentials).Key);
 
         var bytesSelected = await env.packageService.ExportPackageBytesAsync(pwd, new PackageExportOptions(ProfileIds: [p1.Id, p3.Id]));
         var decSelected = ProfilePackageService.DecryptPackage(bytesSelected, pwd);
@@ -661,6 +667,77 @@ public sealed class ProfilePackageTests : IDisposable
         Assert.DoesNotContain("Private user notes", headerUtf8);
         Assert.DoesNotContain("super-secret-fp-9999", headerUtf8);
         Assert.DoesNotContain("secret-token-payload-xyz", headerUtf8);
+    }
+
+    [Fact]
+    public async Task FullTransfer_RepairsListOnlyImportWithoutChangingOtherSessions()
+    {
+        var source = CreateEnv();
+        var target = CreateEnv();
+        var now = DateTimeOffset.UtcNow;
+        var account = new AccountProfile(Guid.NewGuid(), "Work", "work@example.org", "", "#176BCE",
+            "work-id", AccountStatus.Active, true, now, now, now);
+        var active = account with { Id = Guid.NewGuid(), Email = "home@example.org", DisplayName = "Home", Fingerprint = "home-id" };
+        await target.repo.UpsertProfileAsync(active);
+        await target.vault.SaveAsync(active.Id, "local-session"u8.ToArray());
+        await source.repo.UpsertProfileAsync(account);
+        await source.vault.SaveAsync(account.Id, "work-session"u8.ToArray());
+        var file = Path.Combine(_root, "accounts.agpack");
+        const string password = "1";
+        var list = await source.packageService.ExportPackageFileAsync(file, password, new PackageExportOptions(ProfilesOnly: true));
+        Assert.Equal(0, list.SessionCount);
+        await target.packageService.ImportPackageFileAsync(file, password);
+        var placeholder = (await target.repo.GetProfileAsync(account.Id))!;
+        Assert.Equal(AccountStatus.MissingCredentials, placeholder.Status);
+        await target.repo.UpsertProfileAsync(placeholder with { DisplayName = "Local name" });
+
+        await source.repo.UpsertProfileAsync(active with { IsActive = false });
+        await source.vault.SaveAsync(active.Id, "remote-session"u8.ToArray());
+        var summary = await source.packageService.ExportPackageFileAsync(file, password);
+        Assert.Equal(new PackageExportSummary(2, 2, 0), summary);
+        var preview = await target.packageService.GetImportPreviewAsync(file, password);
+        var repair = Assert.Single(preview.Profiles.Where(p => p.CanRestoreSession));
+        Assert.Equal(account.Id, repair.Profile.Id);
+        var options = new PackageImportOptions(UpdateExistingProfiles: false, RestoreMissingSessionIds: [account.Id]);
+        var result = await target.packageService.ImportPackageFileWithOptionsAsync(file, password, options);
+        Assert.Contains(result.ProfileResults, r => r.Id == account.Id && r.ActionTaken == "Restored");
+        var profiles = await target.repo.GetProfilesAsync();
+        Assert.Equal(2, profiles.Count);
+        Assert.Equal(active, Assert.Single(profiles.Where(p => p.IsActive)));
+        var restored = profiles.Single(p => p.Id == account.Id);
+        Assert.Equal("Local name", restored.DisplayName);
+        Assert.Equal(AccountStatus.Available, restored.Status);
+        Assert.Equal("work-session"u8.ToArray(), await target.vault.ReadAsync(account.Id));
+        Assert.Equal("local-session"u8.ToArray(), await target.vault.ReadAsync(active.Id));
+        var repeated = await target.packageService.ImportPackageFileWithOptionsAsync(file, password, options);
+        Assert.All(repeated.ProfileResults, r => Assert.Equal("Skipped", r.ActionTaken));
+    }
+
+    [Fact]
+    public async Task RestoreMissingSession_RechecksLocalVaultAndRejectsAmbiguousMatches()
+    {
+        var source = CreateEnv();
+        var target = CreateEnv();
+        var now = DateTimeOffset.UtcNow;
+        var account = new AccountProfile(Guid.NewGuid(), "Test", "user@example.org", "", "#176BCE",
+            "workspace", AccountStatus.Available, false, now, null, now);
+        await source.repo.UpsertProfileAsync(account);
+        await source.vault.SaveAsync(account.Id, "incoming"u8.ToArray());
+        var file = Path.Combine(_root, "transfer.agpack");
+        await source.packageService.ExportPackageFileAsync(file, "test");
+        var local = account with { Id = Guid.NewGuid(), Status = AccountStatus.MissingCredentials };
+        await target.repo.UpsertProfileAsync(local with { Fingerprint = "different-workspace" });
+        var preview = await target.packageService.GetImportPreviewAsync(file, "test");
+        Assert.False(Assert.Single(preview.Profiles).CanRestoreSession);
+        await target.repo.UpsertProfileAsync(local);
+        preview = await target.packageService.GetImportPreviewAsync(file, "test");
+        Assert.True(Assert.Single(preview.Profiles).CanRestoreSession);
+        await target.vault.SaveAsync(local.Id, "newer-local"u8.ToArray());
+        var options = new PackageImportOptions(RestoreMissingSessionIds: [account.Id]);
+        var result = await target.packageService.ImportPackageFileWithOptionsAsync(file, "test", options);
+        Assert.Equal("Skipped", Assert.Single(result.ProfileResults).ActionTaken);
+        Assert.Equal("newer-local"u8.ToArray(), await target.vault.ReadAsync(local.Id));
+        Assert.False(await target.vault.ExistsAsync(account.Id));
     }
 
     [Fact]

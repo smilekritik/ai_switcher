@@ -318,7 +318,8 @@ public sealed record PackageProfilePreviewItem(
     ProfileImportConflictStatus ConflictStatus,
     Guid? ExistingProfileId = null,
     string? ExistingProfileName = null,
-    string? ConflictReason = null);
+    string? ConflictReason = null,
+    bool CanRestoreSession = false);
 
 public sealed record PackageApiConnectionPreviewItem(
     ApiConnectionProfile ApiConnection,
@@ -343,10 +344,13 @@ public sealed record PackageExportOptions(
     int Iterations = 600_000,
     bool ProfilesOnly = false);
 
+public sealed record PackageExportSummary(int ProfileCount, int SessionCount, int ApiConnectionCount);
+
 public sealed record PackageImportOptions(
     IReadOnlyList<Guid>? SelectedProfileIds = null,
     IReadOnlyList<Guid>? SelectedApiConnectionIds = null,
-    bool UpdateExistingProfiles = true);
+    bool UpdateExistingProfiles = true,
+    IReadOnlyList<Guid>? RestoreMissingSessionIds = null);
 
 public sealed record PackageImportItemResult(
     Guid Id,
@@ -376,7 +380,7 @@ public sealed record ProfilePackageManifest(
 public interface IProfilePackageService
 {
     Task<byte[]> ExportPackageBytesAsync(string password, PackageExportOptions? options = null, CancellationToken cancellationToken = default);
-    Task ExportPackageFileAsync(string filePath, string password, PackageExportOptions? options = null, CancellationToken cancellationToken = default);
+    Task<PackageExportSummary> ExportPackageFileAsync(string filePath, string password, PackageExportOptions? options = null, CancellationToken cancellationToken = default);
     Task<ProfilePackageManifest> InspectPackageFileAsync(string filePath, string password, CancellationToken cancellationToken = default);
     Task<PackageImportPreview> GetImportPreviewAsync(string filePath, string password, CancellationToken cancellationToken = default);
     Task<ProfilePackageManifest> ImportPackageFileAsync(string filePath, string password, CancellationToken cancellationToken = default);

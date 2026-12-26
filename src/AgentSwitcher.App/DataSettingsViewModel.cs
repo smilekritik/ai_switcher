@@ -251,11 +251,10 @@ public sealed partial class DataSettingsViewModel : ObservableObject
     }
 
     public string DataAndBackupSettingsText => T("Данные и восстановление", "Data & Recovery");
-    public string DataAndBackupText => T("Переносимость аккаунтов (.agpack)", "Account Portability (.agpack)");
-    public string TransferProfilesText => T("Перенести профили на другой ПК", "Transfer profiles to another PC");
+    public string DataAndBackupText => T("Перенос аккаунтов на другой ПК", "Move accounts to another PC");
     public string DataAndBackupHelpText => T(
-        "Перенос профилей сохранит список аккаунтов. На другом ПК нужно будет войти заново. Полный и выборочный экспорт могут включать сессии и ключи API. Храните пароль отдельно от файла .agpack.",
-        "Transfer profiles saves the account list. Sign in again on the other PC. Full and selected exports can include sessions and API keys. Keep the password separate from the .agpack file.");
+        "На исходном ПК экспортируйте аккаунты с сохранёнными сессиями в файл .agpack. На другом ПК импортируйте файл и выберите аккаунты. Текущий аккаунт не переключится.",
+        "Export accounts with saved sessions to a password-protected .agpack file. Import the file on your other PC and choose accounts to add. Your active account stays signed in.");
     public string ExportPackageText => L10n.Get("ExportPackage");
     public string ImportPackageText => L10n.Get("ImportPackage");
 
@@ -495,7 +494,6 @@ public sealed partial class DataSettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(DataAndBackupSettingsText));
         OnPropertyChanged(nameof(DataAndBackupText));
-        OnPropertyChanged(nameof(TransferProfilesText));
         OnPropertyChanged(nameof(DataAndBackupHelpText));
         OnPropertyChanged(nameof(ExportPackageText));
         OnPropertyChanged(nameof(ImportPackageText));

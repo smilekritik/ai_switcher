@@ -34,12 +34,16 @@ public sealed class ProfilePackageService(
     private const int MaxSaltSize = 64;
 
     public async Task<byte[]> ExportPackageBytesAsync(string password, PackageExportOptions? options = null, CancellationToken cancellationToken = default)
+        => (await BuildPackageAsync(password, options, cancellationToken)).Bytes;
+
+    private async Task<(byte[] Bytes, PackageExportSummary Summary)> BuildPackageAsync(
+        string password, PackageExportOptions? options, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(password);
         options ??= new PackageExportOptions();
 
         var allProfiles = await repository.GetProfilesAsync(cancellationToken);
-        var targetProfiles = options.ProfileIds is { Count: > 0 }
+        var targetProfiles = options.ProfileIds is not null
             ? allProfiles.Where(p => options.ProfileIds.Contains(p.Id)).ToList()
             : allProfiles.ToList();
 
@@ -59,7 +63,8 @@ public sealed class ProfilePackageService(
                 var authBytes = await vault.ReadAsync(p.Id, cancellationToken);
                 try
                 {
-                    credentials[p.Id.ToString()] = Convert.ToBase64String(authBytes);
+                    if (authBytes.Length > 0)
+                        credentials[p.Id.ToString()] = Convert.ToBase64String(authBytes);
                 }
                 finally
                 {
@@ -150,19 +155,21 @@ public sealed class ProfilePackageService(
         ms.Write(tag);
         ms.Write(ciphertext);
 
-        return ms.ToArray();
+        if (ms.Length > MaxPackageSizeBytes)
+            throw new InvalidOperationException("Package exceeds 50 MB. Export fewer accounts at a time.");
+        return (ms.ToArray(), new PackageExportSummary(targetProfiles.Count, credentials.Count, apiProfiles.Count));
     }
 
-    public async Task ExportPackageFileAsync(string filePath, string password, PackageExportOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<PackageExportSummary> ExportPackageFileAsync(string filePath, string password, PackageExportOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var bytes = await ExportPackageBytesAsync(password, options, cancellationToken);
+        var (bytes, summary) = await BuildPackageAsync(password, options, cancellationToken);
         var dir = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         await File.WriteAllBytesAsync(filePath, bytes, cancellationToken);
 
-        int profileCount = options?.ProfileIds?.Count ?? (await repository.GetProfilesAsync(cancellationToken)).Count;
-        int apiCount = options?.IncludeApiConnections == true ? (await apiConnections.GetAllAsync(cancellationToken)).Count : 0;
-        await repository.AddHistoryAsync("package-export", null, $"Exported package with {profileCount} profiles, {apiCount} API gateways", true, cancellationToken);
+        await repository.AddHistoryAsync("package-export", null,
+            $"Exported {summary.ProfileCount} profiles, {summary.SessionCount} sessions, {summary.ApiConnectionCount} API gateways", true, cancellationToken);
+        return summary;
     }
 
     public async Task<ProfilePackageManifest> InspectPackageFileAsync(string filePath, string password, CancellationToken cancellationToken = default)
@@ -190,14 +197,18 @@ public sealed class ProfilePackageService(
         foreach (var p in data.Profiles)
         {
             var conflict = EvaluateConflict(p, localProfiles);
-            bool hasCreds = data.Credentials.ContainsKey(p.Id.ToString());
+            bool hasCreds = data.Credentials.TryGetValue(p.Id.ToString(), out var saved) && !string.IsNullOrWhiteSpace(saved);
+            var local = localProfiles.FirstOrDefault(x => x.Id == conflict.ExistingId);
+            var canRestore = hasCreds && conflict.Status == ProfileImportConflictStatus.SameRealAccount &&
+                await CanRestoreSessionAsync(p, local, cancellationToken);
             profilePreviews.Add(new PackageProfilePreviewItem(
                 p,
                 hasCreds,
                 conflict.Status,
                 conflict.ExistingId,
                 conflict.ExistingName,
-                conflict.Reason));
+                conflict.Reason,
+                canRestore));
         }
 
         var apiPreviews = new List<PackageApiConnectionPreviewItem>();
@@ -266,35 +277,38 @@ public sealed class ProfilePackageService(
                 string action;
                 bool hasCreds = data.Credentials.TryGetValue(profile.Id.ToString(), out var cred64) && !string.IsNullOrWhiteSpace(cred64);
 
-                if (!options.UpdateExistingProfiles && (conflict.Status != ProfileImportConflictStatus.NewAccount ||
+                var restoreOnly = options.RestoreMissingSessionIds?.Contains(profile.Id) == true;
+                if (restoreOnly)
+                {
+                    var local = localProfiles.FirstOrDefault(x => x.Id == conflict.ExistingId);
+                    if (!hasCreds || conflict.Status != ProfileImportConflictStatus.SameRealAccount ||
+                        !await CanRestoreSessionAsync(profile, local, cancellationToken))
+                    {
+                        profileResults.Add(new PackageImportItemResult(conflict.ExistingId ?? profile.Id, profile.DisplayName, true, "Skipped"));
+                        continue;
+                    }
+                }
+                else if (!options.UpdateExistingProfiles && (conflict.Status != ProfileImportConflictStatus.NewAccount ||
                     localProfiles.Any(x => x.Id == profile.Id)))
                 {
                     profileResults.Add(new PackageImportItemResult(conflict.ExistingId ?? profile.Id, profile.DisplayName, true, "Skipped"));
                     continue;
                 }
 
+                AccountProfile imported;
                 if (conflict.Status == ProfileImportConflictStatus.SameRealAccount && conflict.ExistingId.HasValue)
                 {
                     targetId = conflict.ExistingId.Value;
                     var existing = localProfiles.First(x => x.Id == targetId);
-                    // Preserve local runtime state (IsActive, Status, LastUsedAt),
-                    // local preferences (IsPaused, ExcludeFromAutoFailover / Note),
-                    // and local cosmetic metadata (DisplayName, Color).
-                    var updated = existing with
+                    imported = existing with
                     {
-                        DisplayName = existing.DisplayName,
-                        Color = existing.Color,
-                        Email = !string.IsNullOrWhiteSpace(profile.Email) ? profile.Email : existing.Email,
-                        Fingerprint = !string.IsNullOrWhiteSpace(profile.Fingerprint) ? profile.Fingerprint : existing.Fingerprint,
-                        Note = existing.Note,
-                        IsPaused = existing.IsPaused,
-                        IsActive = existing.IsActive,
-                        Status = existing.Status,
-                        LastUsedAt = existing.LastUsedAt,
+                        Email = !restoreOnly && !string.IsNullOrWhiteSpace(profile.Email) ? profile.Email : existing.Email,
+                        Fingerprint = !restoreOnly && !string.IsNullOrWhiteSpace(profile.Fingerprint) ? profile.Fingerprint : existing.Fingerprint,
+                        Status = hasCreds && !existing.IsActive && existing.Status is AccountStatus.MissingCredentials or AccountStatus.ReauthRequired
+                            ? AccountStatus.Available : existing.Status,
                         UpdatedAt = DateTimeOffset.UtcNow
                     };
-                    await repository.UpsertProfileAsync(updated, cancellationToken);
-                    action = "Updated";
+                    action = restoreOnly ? "Restored" : "Updated";
                 }
                 else
                 {
@@ -309,7 +323,7 @@ public sealed class ProfilePackageService(
                     var initialStatus = hasCreds ? AccountStatus.Available : AccountStatus.MissingCredentials;
                     var cleanedNote = AccountProfileExtensions.CleanInternalAutomationMetadata(profile.Note);
 
-                    var newProfile = profile with
+                    imported = profile with
                     {
                         Id = targetId,
                         IsActive = false,
@@ -319,8 +333,6 @@ public sealed class ProfilePackageService(
                         Note = cleanedNote,
                         UpdatedAt = DateTimeOffset.UtcNow
                     };
-                    await repository.UpsertProfileAsync(newProfile, cancellationToken);
-                    localProfiles.Add(newProfile);
                     action = "Created";
                 }
 
@@ -337,6 +349,9 @@ public sealed class ProfilePackageService(
                     }
                 }
 
+                await repository.UpsertProfileAsync(imported, cancellationToken);
+                localProfiles.RemoveAll(x => x.Id == targetId);
+                localProfiles.Add(imported);
                 profileResults.Add(new PackageImportItemResult(targetId, profile.DisplayName, true, action));
             }
             catch (Exception ex)
@@ -399,6 +414,20 @@ public sealed class ProfilePackageService(
             ProfileResults: profileResults,
             ApiResults: apiResults,
             Manifest: manifest);
+    }
+
+    private async Task<bool> CanRestoreSessionAsync(AccountProfile incoming, AccountProfile? local, CancellationToken cancellationToken)
+    {
+        if (local is not { Status: AccountStatus.MissingCredentials or AccountStatus.ReauthRequired, IsActive: false } ||
+            local.Provider != incoming.Provider)
+            return false;
+
+        // Never attach a session automatically on an email or display name match alone.
+        var sameIdentity = !string.IsNullOrWhiteSpace(incoming.Fingerprint)
+            ? string.Equals(incoming.Fingerprint, local.Fingerprint, StringComparison.OrdinalIgnoreCase)
+            : local.Id == incoming.Id && string.IsNullOrWhiteSpace(local.Fingerprint) &&
+              string.Equals(local.Email, incoming.Email, StringComparison.OrdinalIgnoreCase);
+        return sameIdentity && !await vault.ExistsAsync(local.Id, cancellationToken);
     }
 
     private static (ProfileImportConflictStatus Status, Guid? ExistingId, string? ExistingName, string? Reason) EvaluateConflict(

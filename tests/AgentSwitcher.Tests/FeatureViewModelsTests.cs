@@ -49,7 +49,7 @@ public sealed class FeatureViewModelsTests : IDisposable
     private sealed class FakePackageService : IProfilePackageService
     {
         public Task<byte[]> ExportPackageBytesAsync(string password, PackageExportOptions? options = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task ExportPackageFileAsync(string filePath, string password, PackageExportOptions? options = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<PackageExportSummary> ExportPackageFileAsync(string filePath, string password, PackageExportOptions? options = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<ProfilePackageManifest> InspectPackageFileAsync(string filePath, string password, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<PackageImportPreview> GetImportPreviewAsync(string filePath, string password, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<ProfilePackageManifest> ImportPackageFileAsync(string filePath, string password, CancellationToken cancellationToken = default) => throw new NotImplementedException();

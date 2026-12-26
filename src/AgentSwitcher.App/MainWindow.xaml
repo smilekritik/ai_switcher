@@ -1402,10 +1402,8 @@
                                 <TextBlock Text="{Binding DataAndBackupText}" Style="{StaticResource SectionTitle}"/>
                                 <TextBlock Text="{Binding DataAndBackupHelpText}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,16"/>
                                 <WrapPanel>
-                                    <Button Style="{StaticResource PrimaryButton}" Content="{Binding TransferProfilesText}" Click="TransferProfiles_Click" Margin="0,0,10,10"/>
-                                    <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource ExportAllAccounts}" Click="ExportAllPackage_Click" Margin="0,0,10,10"/>
-                                    <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource ExportSelectedAccounts}" Click="ExportSelectedPackage_Click" Margin="0,0,10,10"/>
-                                    <Button Style="{StaticResource SecondaryButton}" Content="{DynamicResource ImportPackage}" Click="ImportPackage_Click" Margin="0,0,10,10"/>
+                                    <Button Style="{StaticResource PrimaryButton}" Content="{Binding ExportPackageText}" Click="ExportPackage_Click" Margin="0,0,10,0"/>
+                                    <Button Style="{StaticResource SecondaryButton}" Content="{Binding ImportPackageText}" Click="ImportPackage_Click"/>
                                 </WrapPanel>
                             </StackPanel>
                         </Border>
