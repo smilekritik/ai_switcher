@@ -38,7 +38,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     [ObservableProperty] private string selectedLanguage = "English";
     [ObservableProperty] private bool startWithWindows;
     [ObservableProperty] private bool startMinimizedToTray;
-    [ObservableProperty] private bool minimizeToTrayOnClose = true;
+    [ObservableProperty] private WindowCloseAction closeAction;
     [ObservableProperty] private bool showFullEmailAddresses;
     [ObservableProperty] private bool trackCodex = true;
     [ObservableProperty] private bool trackClaude = true;
@@ -69,7 +69,13 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     public string WindowsIntegrationTitle => T("Интеграция с Windows", "Windows Integration");
     public string StartWithWindowsText => T("Запускать вместе с Windows", "Start with Windows");
     public string StartMinimizedToTrayText => T("Запускать свёрнутым в системный трей", "Start minimized to system tray");
-    public string MinimizeToTrayOnCloseText => T("Сворачивать в трей при закрытии окна (крестик)", "Minimize to tray when closing window (X)");
+    public string CloseActionText => T("При закрытии окна (×)", "When closing the window (×)");
+    public IReadOnlyList<KeyValuePair<WindowCloseAction, string>> CloseOptions =>
+    [
+        new(WindowCloseAction.Ask, T("Спрашивать каждый раз", "Ask every time")),
+        new(WindowCloseAction.MinimizeToTray, T("Свернуть в трей", "Minimize to tray")),
+        new(WindowCloseAction.Quit, T("Закрыть полностью", "Quit Agent Switcher"))
+    ];
     public string PrivacySettingsTitle => T("Конфиденциальность", "Privacy");
     public string ShowFullEmailAddressesText => T("Показывать полные email-адреса", "Show full email addresses");
     public string ShowFullEmailAddressesHelpText => T("Когда отключено, email-адреса маскируются в интерфейсе.", "When disabled, email addresses are masked in the interface.");
@@ -119,7 +125,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         TrayAntigravityShowClaude = settings.TrayAntigravityShowClaude;
         StartWithWindows = settings.StartWithWindows || WindowsAutostartManager.IsAutostartEnabled();
         StartMinimizedToTray = settings.StartMinimizedToTray;
-        MinimizeToTrayOnClose = settings.MinimizeToTrayOnClose;
+        CloseAction = settings.CloseAction;
         _initializing = true;
         try { ShowFullEmailAddresses = settings.ShowFullEmailAddresses; }
         finally { _initializing = false; }
@@ -141,7 +147,9 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(WindowsIntegrationTitle));
         OnPropertyChanged(nameof(StartWithWindowsText));
         OnPropertyChanged(nameof(StartMinimizedToTrayText));
-        OnPropertyChanged(nameof(MinimizeToTrayOnCloseText));
+        OnPropertyChanged(nameof(CloseActionText));
+        OnPropertyChanged(nameof(CloseOptions));
+        OnPropertyChanged(nameof(CloseAction));
         OnPropertyChanged(nameof(PrivacySettingsTitle));
         OnPropertyChanged(nameof(ShowFullEmailAddressesText));
         OnPropertyChanged(nameof(ShowFullEmailAddressesHelpText));
@@ -176,6 +184,14 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(AboutText));
         OnPropertyChanged(nameof(SettingsTitle));
         OnPropertyChanged(nameof(AccountsText));
+    }
+
+    public async Task SetCloseActionAsync(WindowCloseAction action)
+    {
+        if (action == CloseAction) return;
+        var saved = await _repository.GetSettingsAsync();
+        await _repository.SaveSettingsAsync(saved with { CloseAction = action });
+        CloseAction = action;
     }
 
     public async Task SetThemeAsync(string mode, Func<AppSettings> getSettings)

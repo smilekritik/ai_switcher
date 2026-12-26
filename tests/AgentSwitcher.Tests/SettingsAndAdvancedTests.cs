@@ -67,11 +67,53 @@ public sealed class SettingsAndAdvancedTests : IDisposable
         Assert.False(settings.ContinueConversationAfterFailover);
         Assert.False(settings.ContinueConversationAntigravity);
         Assert.Equal("System", settings.Theme);
+        Assert.Equal(WindowCloseAction.Ask, settings.CloseAction);
         Assert.Equal(AccountSortModes.FiveHour, settings.AccountSort);
         Assert.Equal("en-US", settings.Language);
         Assert.Equal(5, settings.AutoFailoverThreshold);
         Assert.Equal(1120, settings.WindowWidth);
         Assert.Equal(760, settings.WindowHeight);
+    }
+
+    [Theory]
+    [InlineData(WindowCloseAction.MinimizeToTray)]
+    [InlineData(WindowCloseAction.Quit)]
+    public async Task WindowCloseChoice_PersistsAcrossRestartsAndCanBeReset(WindowCloseAction choice)
+    {
+        var (repo, _, paths) = CreateHarness();
+        await repo.InitializeAsync();
+        await repo.SaveSettingsAsync(new AppSettings(Theme: "Light", AccountSort: AccountSortModes.Weekly));
+        using var theme = new ThemeService();
+        var vm = new GeneralSettingsViewModel(repo, theme);
+        await vm.SetCloseActionAsync(choice);
+        Assert.Equal(choice, vm.CloseAction);
+
+        var reopened = new SqliteProfileRepository(paths);
+        var saved = await reopened.GetSettingsAsync();
+        Assert.Equal(choice, saved.CloseAction);
+        Assert.Equal("Light", saved.Theme);
+        Assert.Equal(AccountSortModes.Weekly, saved.AccountSort);
+
+        await vm.SetCloseActionAsync(WindowCloseAction.Ask);
+        Assert.Equal(WindowCloseAction.Ask, (await reopened.GetSettingsAsync()).CloseAction);
+    }
+
+    [Theory]
+    [InlineData("minimize_to_tray_on_close", "true")]
+    [InlineData("minimize_to_tray_on_close", "false")]
+    [InlineData("window_close_action", "unknown")]
+    public async Task WindowCloseChoice_AsksOnUpgradeOrInvalidSettings(string key, string value)
+    {
+        var (repo, _, paths) = CreateHarness();
+        await repo.InitializeAsync();
+        await using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={paths.Database};Pooling=False");
+        await db.OpenAsync();
+        using var command = db.CreateCommand();
+        command.CommandText = "INSERT OR REPLACE INTO settings(key, value) VALUES ($key, $value)";
+        command.Parameters.AddWithValue("$key", key);
+        command.Parameters.AddWithValue("$value", value);
+        await command.ExecuteNonQueryAsync();
+        Assert.Equal(WindowCloseAction.Ask, (await repo.GetSettingsAsync()).CloseAction);
     }
 
     [Fact]

@@ -981,6 +981,14 @@
                                         <TextBlock Text="{Binding StartMinimizedToTrayText}"/>
                                     </CheckBox>
                                 </StackPanel>
+                                <TextBlock Text="{Binding CloseActionText}" Style="{StaticResource FieldLabel}" Margin="0,6,0,6"/>
+                                <ComboBox ItemsSource="{Binding CloseOptions}" SelectedValuePath="Key" TextSearch.TextPath="Value"
+                                          SelectedValue="{Binding CloseAction, Mode=OneWay}" SelectionChanged="CloseAction_SelectionChanged"
+                                          AutomationProperties.Name="{Binding CloseActionText}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate><TextBlock Text="{Binding Value}" Style="{x:Null}"/></DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
                             </StackPanel>
                         </Border>
 

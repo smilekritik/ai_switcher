@@ -60,10 +60,10 @@ public sealed class FeatureViewModelsTests : IDisposable
     public void AutomationSettingsViewModel_InitializeAndRebuildOptions()
     {
         var (repo, _, _) = CreateHarness();
-        var vm = new AutomationSettingsViewModel(repo, () => () => new AppSettings("", "Dark", true, "Detailed", "Recommended", "en-US", true, true, true, true, true, true, "RoundRobin", 10, true, true, false, true, 15, false, false, true, false, "", "", "", "", true, "22:00", "07:00", true, false, true, true, false, "Resume."));
-
-        var settings = new AppSettings("", "Dark", true, "Detailed", "Recommended", "en-US", true, true, true, true, true, true, "RoundRobin", 10, true, true, false, true, 15, false, false, true, false, "", "", "", "", true, "22:00", "07:00", true, false, true, true, false, "Resume.");
-
+        var settings = new AppSettings(AutoFailoverEnabled: true, AutoFailoverPolicy: "RoundRobin",
+            AutoFailoverThreshold: 10, AutoFailoverAntigravity: false, AutoRefreshIntervalMinutes: 15,
+            QuietHoursEnabled: true, QuietHoursStart: "22:00", QuietHoursEnd: "07:00", QuietHoursAllowCritical: true);
+        var vm = new AutomationSettingsViewModel(repo, () => () => settings);
         vm.Initialize(settings);
 
         Assert.True(vm.AutoFailoverEnabled);
@@ -148,7 +148,7 @@ public sealed class FeatureViewModelsTests : IDisposable
         var themeService = new ThemeService();
         var vm = new GeneralSettingsViewModel(repo, themeService);
 
-        var settings = new AppSettings("", "Dark", true, "Detailed", "Recommended", "en-US", true, true, true, true, true, false, "SmartHighestQuota", 5, true, true, true, true, 5, false, false, true, false, "", "", "", "", false, "23:00", "08:00", false, false, true, true, false, "Resume.");
+        var settings = new AppSettings(Theme: "Dark");
         vm.Initialize(settings);
 
         Assert.True(vm.IsDarkTheme);

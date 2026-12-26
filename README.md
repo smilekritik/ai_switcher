@@ -35,6 +35,12 @@
 
 **Want two Codex windows?** Use **⋮ → Open Codex separately**. This experimental option starts the Windows desktop app with a separate data folder for that profile. Sign in the first time and check the account in the new window. Subsequent launches reuse its settings and history. The regular **Switch** button still changes the main session.
 
+## Close to tray
+
+The first time you click **×**, choose **Minimize to tray** to keep usage checks and notifications running, or **Quit Agent Switcher** to stop the app. Check **Remember my choice** to skip this question next time. Change it in **Settings → General → When closing the window (×)**.
+
+Double-click the tray icon to reopen the window. **Quit** in the tray menu always exits immediately.
+
 ## Features
 
 | Task | Where to find it |
@@ -79,7 +85,7 @@ dotnet test AgentSwitcher.sln --no-build
 dotnet run --project src/AgentSwitcher.App
 ```
 
-To produce the self-contained Windows ZIP in `publish\`, run `.\scripts\package-release.ps1 -Version 1.0.0`. The script runs the tests before packaging. See [Contributing](CONTRIBUTING.md) for release tags and checks.
+To produce the self-contained Windows ZIP in `publish\`, run `.\scripts\package-release.ps1`. The script uses the project version and runs the tests before packaging. See [Contributing](CONTRIBUTING.md) for release tags and checks.
 
 The CLI builds separately. Try `dotnet run --project src/AgentSwitcher.Cli -- --help` for commands. The [VS Code and Cursor extension](https://github.com/smilekritik/ai_switcher/tree/main/extensions/vscode-agentswitcher) uses `as.exe` on your PATH.
 

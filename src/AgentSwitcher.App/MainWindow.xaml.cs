@@ -19,6 +19,8 @@ public partial class MainWindow : Window
     private bool _settingsLoaded;
     private bool _syncingTelegramPreferences;
     private bool _trayHintShown;
+    private bool _closePending;
+    private bool _quitting;
     private bool _preventTrayMenuClose;
     private bool _isTrayRefreshing;
     private readonly System.Windows.Threading.DispatcherTimer _windowSizeSaveTimer;
@@ -63,6 +65,15 @@ public partial class MainWindow : Window
             _windowSizeSaveTimer.Start();
         };
         Closing += (_, e) =>
+        {
+            if (_quitting || !IsVisible) return;
+            e.Cancel = true;
+            if (_closePending) return;
+            _closePending = true;
+            // WPF cannot hide or close a window again until Closing has returned.
+            Dispatcher.InvokeAsync(HandleWindowCloseAsync);
+        };
+        Closed += (_, _) =>
         {
             _updateLifetime.Cancel();
             _windowSizeSaveTimer.Stop();
@@ -814,7 +825,7 @@ public partial class MainWindow : Window
         menu.Items.Add(openAppItem);
         menu.Items.Add(new Forms.ToolStripSeparator());
         var quitItem = CreateTrayActionItem(L10n.T("Выход", "Quit"));
-        quitItem.Click += (_, _) => Dispatcher.Invoke(Close);
+        quitItem.Click += (_, _) => Dispatcher.Invoke(Quit);
         menu.Items.Add(quitItem);
 
         // Measure fresh AutoSize items with Size reset first; otherwise ToolStripMenuItem.GetPreferredSize
@@ -880,6 +891,34 @@ public partial class MainWindow : Window
             item.AutoSize = false;
             item.Size = new Drawing.Size(width - item.Margin.Horizontal, height);
         }
+    }
+
+    private async Task HandleWindowCloseAsync()
+    {
+        try
+        {
+            if (!IsVisible || _quitting || Dispatcher.HasShutdownStarted) return;
+            var settings = _viewModel.GeneralSettings;
+            var action = settings.CloseAction;
+            if (action == WindowCloseAction.Ask)
+            {
+                var dialog = new CloseWindowDialog { Owner = this };
+                if (dialog.ShowDialog() != true) return;
+                action = dialog.Choice;
+                if (dialog.Remember) await settings.SetCloseActionAsync(action);
+            }
+
+            if (action == WindowCloseAction.MinimizeToTray) HideToTray();
+            else if (action == WindowCloseAction.Quit) Quit();
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally { _closePending = false; }
+    }
+
+    private void Quit()
+    {
+        _quitting = true;
+        Close();
     }
 
     private void HideToTray()
@@ -1611,6 +1650,17 @@ public partial class MainWindow : Window
             RefreshTelegramCommandState();
         }
     }
+    private async void CloseAction_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_settingsLoaded || sender is not ComboBox { SelectedValue: WindowCloseAction action } combo) return;
+        try { await _viewModel.GeneralSettings.SetCloseActionAsync(action); }
+        catch (Exception ex)
+        {
+            combo.GetBindingExpression(ComboBox.SelectedValueProperty)?.UpdateTarget();
+            ShowError(ex.Message);
+        }
+    }
+
     private async void AccountSort_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_settingsLoaded || sender is not ComboBox { SelectedValue: string mode } || mode == _viewModel.GeneralSettings.AccountSort) return;

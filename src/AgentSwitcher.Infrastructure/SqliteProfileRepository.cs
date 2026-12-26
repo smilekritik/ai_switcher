@@ -701,7 +701,13 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
             refreshInterval,
             values.GetValueOrDefault("start_with_windows", "false") == "true",
             values.GetValueOrDefault("start_minimized_to_tray", "false") == "true",
-            values.GetValueOrDefault("minimize_to_tray_on_close", "true") == "true",
+            // Version 1.0.0 wrote a tray default without asking the user.
+            values.GetValueOrDefault("window_close_action") switch
+            {
+                nameof(WindowCloseAction.MinimizeToTray) => WindowCloseAction.MinimizeToTray,
+                nameof(WindowCloseAction.Quit) => WindowCloseAction.Quit,
+                _ => WindowCloseAction.Ask
+            },
             values.GetValueOrDefault("show_full_email_addresses", "false") == "true",
             values.GetValueOrDefault("analytics_range", "24h"),
             values.GetValueOrDefault("analytics_provider", "all"),
@@ -754,7 +760,7 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
             ("auto_refresh_interval_minutes", settings.AutoRefreshIntervalMinutes.ToString()),
             ("start_with_windows", settings.StartWithWindows ? "true" : "false"),
             ("start_minimized_to_tray", settings.StartMinimizedToTray ? "true" : "false"),
-            ("minimize_to_tray_on_close", settings.MinimizeToTrayOnClose ? "true" : "false"),
+            ("window_close_action", settings.CloseAction.ToString()),
             ("show_full_email_addresses", settings.ShowFullEmailAddresses ? "true" : "false"),
             ("analytics_range", settings.AnalyticsRange),
             ("analytics_provider", settings.AnalyticsProvider),

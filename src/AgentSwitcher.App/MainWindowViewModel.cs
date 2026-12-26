@@ -459,7 +459,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Automation.AutoRefreshIntervalMinutes,
         GeneralSettings.StartWithWindows,
         GeneralSettings.StartMinimizedToTray,
-        GeneralSettings.MinimizeToTrayOnClose,
+        GeneralSettings.CloseAction,
         GeneralSettings.ShowFullEmailAddresses,
         Analytics.SelectedRange,
         Analytics.SelectedProvider,

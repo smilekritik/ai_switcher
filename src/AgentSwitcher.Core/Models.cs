@@ -510,6 +510,8 @@ public static class AccountSortModes
     public static string Normalize(string? value) => value is Weekly or ActiveFirst or Name or Recent ? value : FiveHour;
 }
 
+public enum WindowCloseAction { Ask, MinimizeToTray, Quit }
+
 public sealed record AppSettings(
     string CodexHome = "",
     string Theme = "System",
@@ -532,7 +534,7 @@ public sealed record AppSettings(
     int AutoRefreshIntervalMinutes = 5,
     bool StartWithWindows = false,
     bool StartMinimizedToTray = false,
-    bool MinimizeToTrayOnClose = true,
+    WindowCloseAction CloseAction = WindowCloseAction.Ask,
     bool ShowFullEmailAddresses = false,
     string AnalyticsRange = "24h",
     string AnalyticsProvider = "all",
