@@ -284,6 +284,8 @@ public sealed partial class AutomationSettingsViewModel : ObservableObject
         AutoFailoverThresholdOptions.Add(new(20, L10n.Get("Threshold20"), ""));
         AutoFailoverThresholdOptions.Add(new(30, L10n.Get("Threshold30"), ""));
 
+        OnPropertyChanged(nameof(AutoFailoverPolicy));
+        OnPropertyChanged(nameof(AutoFailoverThreshold));
         OnPropertyChanged(nameof(AutoFailoverPolicyDescription));
         OnPropertyChanged(nameof(AutoFailoverThresholdHelpText));
     }
@@ -299,6 +301,7 @@ public sealed partial class AutomationSettingsViewModel : ObservableObject
         AutoRefreshIntervalOptions.Add(new(30, L10n.Get("Interval30m")));
         AutoRefreshIntervalOptions.Add(new(60, L10n.Get("Interval60m")));
 
+        OnPropertyChanged(nameof(AutoRefreshIntervalMinutes));
         OnPropertyChanged(nameof(AutoRefreshIntervalDescription));
     }
 

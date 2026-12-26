@@ -283,6 +283,12 @@ public partial class MainWindow : Window
     private void StatsProviderClaude_Click(object sender, RoutedEventArgs e) => _viewModel.Statistics.SelectedProvider = "Claude";
     private void StatsProviderAntigravity_Click(object sender, RoutedEventArgs e) => _viewModel.Statistics.SelectedProvider = "Antigravity";
 
+    private void AnalyticsCards_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var cards = (System.Windows.Controls.Primitives.UniformGrid)sender;
+        cards.Columns = e.NewSize.Width < 880 ? 2 : 4;
+    }
+
     private async void AnalyticsAccount_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_settingsLoaded && !_viewModel.Analytics.IsUpdatingDropdowns && (sender as ComboBox)?.SelectedItem is string account)
@@ -303,32 +309,22 @@ public partial class MainWindow : Window
         _viewModel.Analytics.ClearHover();
     }
 
-    private async void AutoRefreshInterval_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void AutoRefreshInterval_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_settingsLoaded && (sender as ComboBox)?.SelectedValue is int minutes)
-        {
+        if (_settingsLoaded && sender is ComboBox { SelectedValue: int minutes })
             _viewModel.Automation.AutoRefreshIntervalMinutes = minutes;
-            await _viewModel.SaveSettingsAsync();
-            _viewModel.Automation.RebuildAutoRefreshOptions();
-        }
     }
 
-    private async void AutoFailoverPolicy_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void AutoFailoverPolicy_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_settingsLoaded)
-        {
-            await _viewModel.SaveSettingsAsync();
-            _viewModel.Automation.RebuildAutoFailoverOptions();
-        }
+        if (_settingsLoaded && sender is ComboBox { SelectedValue: string policy })
+            _viewModel.Automation.AutoFailoverPolicy = policy;
     }
 
-    private async void AutoFailoverThreshold_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void AutoFailoverThreshold_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_settingsLoaded)
-        {
-            await _viewModel.SaveSettingsAsync();
-            _viewModel.Automation.RebuildAutoFailoverOptions();
-        }
+        if (_settingsLoaded && sender is ComboBox { SelectedValue: int threshold })
+            _viewModel.Automation.AutoFailoverThreshold = threshold;
     }
 
     private void UpdateNavigation()

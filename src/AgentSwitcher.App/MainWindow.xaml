@@ -1,7 +1,7 @@
 <Window x:Class="AgentSwitcher.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Name="RootWindow" Title="Agent Switcher" Icon="Assets/AgentSwitcher.ico" Width="1120" Height="760" MinWidth="920" MinHeight="620"
+        x:Name="RootWindow" Title="Agent Switcher" Foreground="{DynamicResource TextBrush}" Icon="Assets/AgentSwitcher.ico" Width="1120" Height="760" MinWidth="920" MinHeight="620"
         WindowStartupLocation="CenterScreen" AutomationProperties.Name="Agent Switcher">
     <Window.Resources>
         <!-- Quota Window template -->
@@ -481,61 +481,51 @@
                     <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Click="RefreshAnalytics_Click" Content="{Binding RefreshText}"/>
                 </Grid>
 
-                <Grid Grid.Row="2">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="10"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="10"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="10"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Style="{StaticResource Card}" Padding="14,10">
+                <UniformGrid Grid.Row="2" Columns="4" Margin="-5" SizeChanged="AnalyticsCards_SizeChanged">
+                    <Border Margin="5" Style="{StaticResource Card}" Padding="14,10">
                         <StackPanel>
-                            <TextBlock Text="{Binding KpiFullLimitUsageText}" Style="{StaticResource Caption}"/>
-                            <TextBlock Text="{Binding KpiFullLimitUsage}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,3,0,0"/>
+                            <TextBlock Text="{Binding KpiFullLimitUsageText}" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+                            <TextBlock Text="{Binding KpiFullLimitUsage}" TextWrapping="Wrap" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,3,0,0"/>
                             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                <TextBlock Text="{Binding KpiFullLimitUsedActiveWork}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <TextBlock Text="{Binding KpiFullLimitUsedActiveWork}" TextWrapping="Wrap" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
                                 <TextBlock Text="{Binding UsedActiveWorkLabelText}" Margin="3,0,0,0" FontSize="10" Foreground="{DynamicResource MutedTextBrush}"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
 
-                    <Border Grid.Column="2" Style="{StaticResource Card}" Padding="14,10">
+                    <Border Margin="5" Style="{StaticResource Card}" Padding="14,10">
                         <StackPanel>
-                            <TextBlock Text="{Binding KpiQuota5hUsageText}" Style="{StaticResource Caption}"/>
-                            <TextBlock Text="{Binding KpiQuota5hUsage}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" Margin="0,3,0,0"/>
+                            <TextBlock Text="{Binding KpiQuota5hUsageText}" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+                            <TextBlock Text="{Binding KpiQuota5hUsage}" TextWrapping="Wrap" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" Margin="0,3,0,0"/>
                             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                <TextBlock Text="{Binding KpiQuota5hUsedActiveWork}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <TextBlock Text="{Binding KpiQuota5hUsedActiveWork}" TextWrapping="Wrap" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
                                 <TextBlock Text="{Binding UsedActiveWorkLabelText}" Margin="3,0,0,0" FontSize="10" Foreground="{DynamicResource MutedTextBrush}"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
 
-                    <Border Grid.Column="4" Style="{StaticResource Card}" Padding="14,10" ToolTip="{Binding SelectedAccountExplanation}">
+                    <Border Margin="5" Style="{StaticResource Card}" Padding="14,10" ToolTip="{Binding SelectedAccountExplanation}">
                         <StackPanel>
-                            <TextBlock Text="{Binding KpiFullLimitActiveWorkText}" Style="{StaticResource Caption}"/>
-                            <TextBlock Text="{Binding KpiFullLimitActiveWorkRemaining}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" Margin="0,3,0,0"/>
+                            <TextBlock Text="{Binding KpiFullLimitActiveWorkText}" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+                            <TextBlock Text="{Binding KpiFullLimitActiveWorkRemaining}" TextWrapping="Wrap" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" Margin="0,3,0,0"/>
                             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                <TextBlock Text="{Binding KpiFullLimitFullQuotaWork}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <TextBlock Text="{Binding KpiFullLimitFullQuotaWork}" TextWrapping="Wrap" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
                                 <TextBlock Text="{Binding FullQuotaForecastLabelText}" Margin="3,0,0,0" FontSize="10" Foreground="{DynamicResource MutedTextBrush}"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
 
-                    <Border Grid.Column="6" Style="{StaticResource Card}" Padding="14,10" ToolTip="{Binding SelectedAccountExplanation}">
+                    <Border Margin="5" Style="{StaticResource Card}" Padding="14,10" ToolTip="{Binding SelectedAccountExplanation}">
                         <StackPanel>
-                            <TextBlock Text="{Binding KpiQuota5hActiveWorkText}" Style="{StaticResource Caption}"/>
-                            <TextBlock Text="{Binding KpiQuota5hActiveWorkRemaining}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" Margin="0,3,0,0"/>
+                            <TextBlock Text="{Binding KpiQuota5hActiveWorkText}" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+                            <TextBlock Text="{Binding KpiQuota5hActiveWorkRemaining}" TextWrapping="Wrap" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" Margin="0,3,0,0"/>
                             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                <TextBlock Text="{Binding KpiQuota5hFullQuotaWork}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <TextBlock Text="{Binding KpiQuota5hFullQuotaWork}" TextWrapping="Wrap" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}"/>
                                 <TextBlock Text="{Binding FullQuotaForecastLabelText}" Margin="3,0,0,0" FontSize="10" Foreground="{DynamicResource MutedTextBrush}"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
-                </Grid>
+                </UniformGrid>
 
                 <Border Grid.Row="4" Style="{StaticResource Card}" Padding="18">
                     <Grid>
@@ -982,13 +972,9 @@
                                     </CheckBox>
                                 </StackPanel>
                                 <TextBlock Text="{Binding CloseActionText}" Style="{StaticResource FieldLabel}" Margin="0,6,0,6"/>
-                                <ComboBox ItemsSource="{Binding CloseOptions}" SelectedValuePath="Key" TextSearch.TextPath="Value"
+                                <ComboBox ItemsSource="{Binding CloseOptions}" SelectedValuePath="Key" DisplayMemberPath="Value"
                                           SelectedValue="{Binding CloseAction, Mode=OneWay}" SelectionChanged="CloseAction_SelectionChanged"
-                                          AutomationProperties.Name="{Binding CloseActionText}">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate><TextBlock Text="{Binding Value}" Style="{x:Null}"/></DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                </ComboBox>
+                                          AutomationProperties.Name="{Binding CloseActionText}"/>
                             </StackPanel>
                         </Border>
 
@@ -997,25 +983,9 @@
                             <TextBlock Text="{Binding LanguageText}" Style="{StaticResource FieldLabel}"/>
                             <ComboBox ItemsSource="{Binding LanguageOptions}" SelectedItem="{Binding SelectedLanguage, Mode=OneWay}" SelectionChanged="Language_SelectionChanged" AutomationProperties.Name="{DynamicResource AppLanguageAutomation}"/>
                             <TextBlock Text="{Binding AccountSortText}" Style="{StaticResource FieldLabel}" Margin="0,16,0,6"/>
-                            <ComboBox ItemsSource="{Binding SortOptions}" SelectedValuePath="Key" TextSearch.TextPath="Value"
+                            <ComboBox ItemsSource="{Binding SortOptions}" SelectedValuePath="Key" DisplayMemberPath="Value"
                                       SelectedValue="{Binding AccountSort, Mode=OneWay}" SelectionChanged="AccountSort_SelectionChanged"
-                                      AutomationProperties.Name="{Binding AccountSortText}">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Value}" TextTrimming="CharacterEllipsis">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ComboBoxItem}}" Value="True">
-                                                            <Setter Property="Foreground" Value="White"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
+                                      AutomationProperties.Name="{Binding AccountSortText}"/>
                             <TextBlock Text="Codex Home" Style="{StaticResource FieldLabel}" Margin="0,16,0,6"/>
                             <TextBox Text="{Binding CodexHome, Mode=OneWay}" IsReadOnly="True" AutomationProperties.Name="Codex Home"/>
                             <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding LaunchAfterSwitch}" Click="SettingChanged_Click" Margin="0,14,0,0" AutomationProperties.Name="{Binding LaunchAfterText}"><TextBlock Text="{Binding LaunchAfterText}" FontWeight="SemiBold"/></CheckBox>
@@ -1104,7 +1074,7 @@
 
                                 <StackPanel Margin="0,14,0,0" Visibility="{Binding AutoRefreshEnabled, Converter={StaticResource BoolToVisibility}}">
                                     <TextBlock Text="{Binding AutoRefreshIntervalText}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
-                                    <ComboBox ItemsSource="{Binding AutoRefreshIntervalOptions}" SelectedValue="{Binding AutoRefreshIntervalMinutes}" SelectedValuePath="Minutes" DisplayMemberPath="Title" SelectionChanged="AutoRefreshInterval_SelectionChanged"/>
+                                    <ComboBox ItemsSource="{Binding AutoRefreshIntervalOptions}" SelectedValue="{Binding AutoRefreshIntervalMinutes, Mode=OneWay}" SelectedValuePath="Minutes" DisplayMemberPath="Title" SelectionChanged="AutoRefreshInterval_SelectionChanged"/>
                                     <TextBlock Text="{Binding AutoRefreshIntervalDescription}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </StackPanel>
@@ -1152,12 +1122,12 @@
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                         <StackPanel>
                                             <TextBlock Text="{Binding AutoFailoverPolicyText}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
-                                            <ComboBox ItemsSource="{Binding AutoFailoverPolicyOptions}" SelectedValue="{Binding AutoFailoverPolicy}" SelectedValuePath="Key" DisplayMemberPath="Title" SelectionChanged="AutoFailoverPolicy_SelectionChanged"/>
+                                            <ComboBox ItemsSource="{Binding AutoFailoverPolicyOptions}" SelectedValue="{Binding AutoFailoverPolicy, Mode=OneWay}" SelectedValuePath="Key" DisplayMemberPath="Title" SelectionChanged="AutoFailoverPolicy_SelectionChanged"/>
                                             <TextBlock Text="{Binding AutoFailoverPolicyDescription}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
                                             <TextBlock Text="{Binding AutoFailoverThresholdText}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
-                                            <ComboBox ItemsSource="{Binding AutoFailoverThresholdOptions}" SelectedValue="{Binding AutoFailoverThreshold}" SelectedValuePath="Value" DisplayMemberPath="Title" SelectionChanged="AutoFailoverThreshold_SelectionChanged"/>
+                                            <ComboBox ItemsSource="{Binding AutoFailoverThresholdOptions}" SelectedValue="{Binding AutoFailoverThreshold, Mode=OneWay}" SelectedValuePath="Value" DisplayMemberPath="Title" SelectionChanged="AutoFailoverThreshold_SelectionChanged"/>
                                             <TextBlock Text="{Binding AutoFailoverThresholdHelpText}" Style="{StaticResource Caption}" Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                                         </StackPanel>
                                     </Grid>
@@ -1317,7 +1287,7 @@
                                                     <StackPanel Grid.Column="2" Visibility="{Binding HasTelegramPrimary, Converter={StaticResource BoolToVisibility}}">
                                                         <TextBlock Text="{Binding TelegramPrimaryPreferencesText}" Style="{StaticResource FieldLabel}" Margin="0,0,0,8"/>
                                                         <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding TelegramEnabled}" IsEnabled="{Binding TelegramVerified}" Click="TelegramSettingChanged_Click" AutomationProperties.Name="{Binding EnableNotificationsText}"><TextBlock Text="{Binding EnableNotificationsText}" FontWeight="SemiBold"/></CheckBox>
-                                                        <TextBlock Text="{Binding SendEnabledHint}" Style="{StaticResource Caption}" Margin="28,2,0,0">
+                                                        <TextBlock Text="{Binding SendEnabledHint}" TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="28,2,0,0">
                                                             <TextBlock.Visibility><Binding Path="TelegramVerified" Converter="{StaticResource InverseBoolean}"/></TextBlock.Visibility>
                                                         </TextBlock>
                                                         <TextBlock Text="{Binding EventTypesText}" FontWeight="SemiBold" Margin="0,16,0,8"/>
@@ -1329,7 +1299,9 @@
                                                                         <ItemsControl ItemsSource="{Binding Items}">
                                                                             <ItemsControl.ItemTemplate>
                                                                                 <DataTemplate>
-                                                                                    <CheckBox IsChecked="{Binding IsEnabled}" Content="{Binding DisplayName}" Click="TelegramSettingChanged_Click" Margin="0,2"/>
+                                                                                    <CheckBox IsChecked="{Binding IsEnabled}" AutomationProperties.Name="{Binding DisplayName}" Click="TelegramSettingChanged_Click" Margin="0,2">
+                                                                                        <TextBlock Text="{Binding DisplayName}" TextWrapping="Wrap"/>
+                                                                                    </CheckBox>
                                                                                 </DataTemplate>
                                                                             </ItemsControl.ItemTemplate>
                                                                         </ItemsControl>
@@ -1387,7 +1359,7 @@
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="2">
                                                         <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding DiscordEnabled}" IsEnabled="{Binding DiscordVerified}" Click="DiscordSettingChanged_Click" AutomationProperties.Name="{Binding EnableNotificationsText}"><TextBlock Text="{Binding EnableNotificationsText}" FontWeight="SemiBold"/></CheckBox>
-                                                        <TextBlock Text="{Binding SendEnabledHint}" Style="{StaticResource Caption}" Margin="28,2,0,0">
+                                                        <TextBlock Text="{Binding SendEnabledHint}" TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="28,2,0,0">
                                                             <TextBlock.Visibility><Binding Path="DiscordVerified" Converter="{StaticResource InverseBoolean}"/></TextBlock.Visibility>
                                                         </TextBlock>
                                                         <TextBlock Text="{Binding EventTypesText}" FontWeight="SemiBold" Margin="0,16,0,8"/>
@@ -1399,7 +1371,9 @@
                                                                         <ItemsControl ItemsSource="{Binding Items}">
                                                                             <ItemsControl.ItemTemplate>
                                                                                 <DataTemplate>
-                                                                                    <CheckBox IsChecked="{Binding IsEnabled}" Content="{Binding DisplayName}" Click="DiscordSettingChanged_Click" Margin="0,2"/>
+                                                                                    <CheckBox IsChecked="{Binding IsEnabled}" AutomationProperties.Name="{Binding DisplayName}" Click="DiscordSettingChanged_Click" Margin="0,2">
+                                                                                        <TextBlock Text="{Binding DisplayName}" TextWrapping="Wrap"/>
+                                                                                    </CheckBox>
                                                                                 </DataTemplate>
                                                                             </ItemsControl.ItemTemplate>
                                                                         </ItemsControl>
