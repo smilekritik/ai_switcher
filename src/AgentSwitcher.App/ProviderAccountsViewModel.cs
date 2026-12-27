@@ -1102,7 +1102,7 @@ public sealed class AccountForecastViewModel
         Kind = analysis.Kind;
         Label = label;
         Value = AnalyticsDataCalculator.FormatActiveWorkRemaining(analysis.ActiveWorkRemaining, english);
-        HasRemainingEstimate = analysis.ActiveWorkRemaining is not null;
+        HasRemainingEstimate = analysis.ActiveWorkRemaining > TimeSpan.Zero;
         FullQuotaValue = analysis.EffectiveForecastBurnRatePerHour is > 0.05
             ? AnalyticsDataCalculator.FormatActiveWorkRemaining(
                 TimeSpan.FromHours(Math.Min(100.0 / analysis.EffectiveForecastBurnRatePerHour.Value, 2400.0)),

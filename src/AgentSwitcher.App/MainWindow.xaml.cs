@@ -624,10 +624,6 @@ public partial class MainWindow : Window
         var rows = await Task.Run(() => _viewModel.ProviderAccounts.GetAllRowsAsync(sortMode));
         if (generation != _trayMenuPopulateGeneration) return;
 
-        var wasVisible = menu.Visible;
-        var bottom = menu.Bottom;
-        var left = menu.Left;
-
         var trayData = TrayMenuDataBuilder.Build(
             rows,
             _viewModel.GeneralSettings.TrayShowCodex && _viewModel.GeneralSettings.TrackCodex,
@@ -642,13 +638,23 @@ public partial class MainWindow : Window
             L10n.IsEnglish,
             sortMode);
 
+        RenderTrayMenu(menu, trayData);
+    }
+
+    private void RenderTrayMenu(Forms.ContextMenuStrip menu, TrayMenuData trayData)
+    {
+        var wasVisible = menu.Visible;
+        var bottom = menu.Bottom;
+        var left = menu.Left;
         menu.SuspendLayout();
         ClearTrayMenuItems(menu);
+        menu.AutoSize = true;
         menu.Size = Drawing.Size.Empty;
 
-        var title = new Forms.ToolStripMenuItem("Agent Switcher") { Enabled = false, Font = new Drawing.Font("Segoe UI", 10, Drawing.FontStyle.Bold) };
-        title.ForeColor = Drawing.Color.FromArgb(242, 244, 245);
-        menu.Items.Add(title);
+        menu.Items.Add(new TrayTextItem("Agent Switcher", menu.ForeColor, Drawing.FontStyle.Bold)
+        {
+            Margin = new Forms.Padding(2, 5, 10, 4)
+        });
 
         if (!string.IsNullOrEmpty(trayData.SwitchingTargetName))
         {
@@ -804,25 +810,38 @@ public partial class MainWindow : Window
             }
         }
 
-        menu.Items.Add(new Forms.ToolStripSeparator());
+        if (groupAdded) menu.Items.Add(new Forms.ToolStripSeparator());
 
-        var addAccountMenu = CreateTrayActionItem(L10n.Get("AddAccount"));
-        addAccountMenu.Enabled = !isSwitchBusy && !_addingAccount;
-        var addCodex = new Forms.ToolStripMenuItem(L10n.Get("AddAccountCodex"), null, (_, _) => Dispatcher.Invoke(() => TriggerAddAccount(AccountProvider.Codex)));
-        var addClaude = new Forms.ToolStripMenuItem(L10n.Get("AddAccountClaude"), null, (_, _) => Dispatcher.Invoke(() => TriggerAddAccount(AccountProvider.Claude)));
-        var addAntigravity = new Forms.ToolStripMenuItem(L10n.Get("AddAccountAntigravity"), null, (_, _) => Dispatcher.Invoke(() => TriggerAddAccount(AccountProvider.Antigravity)));
-        addAccountMenu.DropDownItems.Add(addCodex);
-        addCodex.Visible = _viewModel.GeneralSettings.TrackCodex;
-        addClaude.Visible = _viewModel.GeneralSettings.TrackClaude;
-        addAntigravity.Visible = _viewModel.GeneralSettings.TrackAntigravity;
-        addAccountMenu.DropDownItems.Add(addClaude);
-        addAccountMenu.DropDownItems.Add(addAntigravity);
+        var addAccountMenu = new TrayActionItem(L10n.Get("AddAccount"), "\uE710");
+        var providers = (Forms.ToolStripDropDownMenu)addAccountMenu.DropDown;
+        providers.ShowImageMargin = false;
+        providers.ShowCheckMargin = false;
+        providers.Renderer = menu.Renderer;
+        providers.BackColor = menu.BackColor;
+        providers.ForeColor = menu.ForeColor;
+
+        void AddProvider(AccountProvider provider, string key, bool tracked)
+        {
+            if (!tracked) return;
+            var item = new TrayActionItem(L10n.Get(key), "", GetProviderIcon(provider))
+            {
+                ForeColor = menu.ForeColor,
+                BackColor = menu.BackColor
+            };
+            item.Click += (_, _) => Dispatcher.Invoke(() => TriggerAddAccount(provider));
+            providers.Items.Add(item);
+        }
+        var settings = _viewModel.GeneralSettings;
+        AddProvider(AccountProvider.Codex, "AddAccountCodex", settings.TrackCodex);
+        AddProvider(AccountProvider.Claude, "AddAccountClaude", settings.TrackClaude);
+        AddProvider(AccountProvider.Antigravity, "AddAccountAntigravity", settings.TrackAntigravity);
+        if (providers.Items.Count > 0) SizeTrayRows(providers, 182);
+        addAccountMenu.Enabled = providers.Items.Count > 0 && !isSwitchBusy && !_addingAccount;
         menu.Items.Add(addAccountMenu);
 
-        var refreshItem = CreateTrayActionItem(
-            _isTrayRefreshing
-                ? L10n.T("⏳  Обновляем лимиты...", "⏳  Refreshing usage...")
-                : L10n.T("Обновить лимиты", "Refresh usage"));
+        var refreshItem = new TrayActionItem(_isTrayRefreshing
+                ? L10n.T("Обновляем лимиты…", "Refreshing usage…")
+                : L10n.T("Обновить лимиты", "Refresh usage"), "\uE72C");
         refreshItem.Tag = "RefreshUsage";
         refreshItem.Enabled = !_isTrayRefreshing && !isSwitchBusy;
         refreshItem.Click += async (_, _) =>
@@ -831,13 +850,7 @@ public partial class MainWindow : Window
             _isTrayRefreshing = true;
 
             refreshItem.Enabled = false;
-            refreshItem.Text = L10n.T("⏳  Обновляем лимиты...", "⏳  Refreshing usage...");
-
-            foreach (var label in menu.Items.OfType<TrayTextItem>())
-            {
-                label.Text = "       ⏳ " + L10n.T("загрузка...", "loading...");
-                label.ForeColor = Drawing.Color.FromArgb(154, 164, 170);
-            }
+            refreshItem.Text = L10n.T("Обновляем лимиты…", "Refreshing usage…");
 
             try
             {
@@ -858,20 +871,18 @@ public partial class MainWindow : Window
             menu.Items.Add(autoFailoverItem);
         }
 
-        var openAppItem = CreateTrayActionItem(L10n.T("Открыть Agent Switcher", "Open Agent Switcher"));
+        var openAppItem = new TrayActionItem(L10n.T("Открыть Agent Switcher", "Open Agent Switcher"), "\uE8A7");
         openAppItem.Click += (_, _) => RestoreFromTray();
         menu.Items.Add(openAppItem);
         menu.Items.Add(new Forms.ToolStripSeparator());
-        var quitItem = CreateTrayActionItem(L10n.T("Выход", "Quit"));
+        var quitItem = new TrayActionItem(L10n.T("Выход", "Quit"), "\uE7E8");
         quitItem.Click += (_, _) => Dispatcher.Invoke(Quit);
         menu.Items.Add(quitItem);
 
         // Measure fresh AutoSize items with Size reset first; otherwise ToolStripMenuItem.GetPreferredSize
         // returns the previous dropdown width + padding and widens the menu on every open.
         menu.ResumeLayout(true);
-        menu.SuspendLayout();
-        NormalizeItemWidths(menu);
-        menu.ResumeLayout(true);
+        SizeTrayRows(menu, 248);
 
         if (wasVisible)
         {
@@ -900,35 +911,28 @@ public partial class MainWindow : Window
         _ => _viewModel.Processes.LaunchAsync()
     };
 
-    // Logical (96-DPI) minimum width; scaled to the menu's actual DPI at layout time so the
-    // menu never balloons on high-DPI displays from an unscaled pixel floor.
-    private const int TrayMinWidth = 210;
-
-    private static Forms.ToolStripMenuItem CreateTrayActionItem(string text) => new(text)
+    // WinForms anchors a submenu to its parent item's right edge. Include the dropdown's
+    // extra padding in the clickable width so the submenu cannot cover the parent.
+    private static void SizeTrayRows(Forms.ToolStripDropDownMenu menu, int minWidth)
     {
-        Padding = new Forms.Padding(8, 0, 0, 0)
-    };
-
-    // WinForms dropdown items are not stretched to a common width: shorter rows leave a
-    // non-clickable gap on the right, and when the strip shrinks to its menu items the
-    // wider label rows get clipped. Give every row the same width (at least TrayMinWidth)
-    // so the whole strip is clickable edge-to-edge and no content is cut off.
-    private static void NormalizeItemWidths(Forms.ContextMenuStrip menu)
-    {
-        var scale = menu.DeviceDpi / 96f;
-        var width = (int)(TrayMinWidth * scale);
+        var width = menu.LogicalToDeviceUnits(minWidth);
         foreach (Forms.ToolStripItem item in menu.Items)
         {
             if (item is Forms.ToolStripSeparator) continue;
-            width = Math.Max(width, item.GetPreferredSize(Drawing.Size.Empty).Width + item.Margin.Horizontal);
+            width = Math.Max(width, item.GetPreferredSize(Drawing.Size.Empty).Width + item.Margin.Right + item.Bounds.Left);
         }
+        var height = menu.GetPreferredSize(Drawing.Size.Empty).Height;
+        menu.SuspendLayout();
+        menu.AutoSize = false;
+        menu.Size = new Drawing.Size(width, height);
         foreach (Forms.ToolStripItem item in menu.Items)
         {
             if (item is Forms.ToolStripSeparator) continue;
-            var height = item.GetPreferredSize(Drawing.Size.Empty).Height;
+            var rowHeight = item.GetPreferredSize(Drawing.Size.Empty).Height;
             item.AutoSize = false;
-            item.Size = new Drawing.Size(width - item.Margin.Horizontal, height);
+            item.Size = new Drawing.Size(width - item.Bounds.Left - item.Margin.Right, rowHeight);
         }
+        menu.ResumeLayout(true);
     }
 
     private async Task HandleWindowCloseAsync()
@@ -1011,8 +1015,14 @@ public partial class MainWindow : Window
     // default professional renderer insets it, leaving a visible gap on each side.
     private sealed class TrayMenuRenderer(Forms.ProfessionalColorTable colors) : Forms.ToolStripProfessionalRenderer(colors)
     {
-        private static readonly Drawing.Color Hover = Drawing.Color.FromArgb(42, 46, 48);
-        private static readonly Drawing.Color Pressed = Drawing.Color.FromArgb(47, 52, 54);
+        private static readonly Drawing.Color Hover = Drawing.Color.FromArgb(47, 53, 57);
+        private static readonly Drawing.Color Pressed = Drawing.Color.FromArgb(41, 63, 84);
+
+        protected override void OnRenderToolStripBorder(Forms.ToolStripRenderEventArgs e)
+        {
+            using var pen = new Drawing.Pen(Drawing.Color.FromArgb(72, 80, 85));
+            e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+        }
 
         protected override void OnRenderMenuItemBackground(Forms.ToolStripItemRenderEventArgs e)
         {
@@ -1034,8 +1044,41 @@ public partial class MainWindow : Window
                 return;
             }
             var y = e.Item.Height / 2;
-            using var pen = new Drawing.Pen(Drawing.Color.FromArgb(150, 255, 255, 255));
-            e.Graphics.DrawLine(pen, 8, y, e.Item.Width - 8, y);
+            using var pen = new Drawing.Pen(ColorTable.SeparatorDark);
+            e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
+        }
+    }
+
+    private sealed class TrayActionItem(string text, string glyph, Drawing.Image? icon = null) : Forms.ToolStripMenuItem(text)
+    {
+        private static readonly Drawing.Font SymbolFont = new("Segoe MDL2 Assets", 10);
+        private const Forms.TextFormatFlags Flags = Forms.TextFormatFlags.NoPrefix | Forms.TextFormatFlags.NoPadding |
+            Forms.TextFormatFlags.SingleLine | Forms.TextFormatFlags.VerticalCenter;
+
+        public override Drawing.Size GetPreferredSize(Drawing.Size constrainingSize)
+        {
+            var scale = (Owner?.DeviceDpi ?? 96) / 96f;
+            var size = Forms.TextRenderer.MeasureText(Text, Font, Drawing.Size.Empty, Flags);
+            return new Drawing.Size(size.Width + (int)(70 * scale), Math.Max((int)(30 * scale), size.Height + 6));
+        }
+
+        protected override void OnPaint(Forms.PaintEventArgs e)
+        {
+            Owner?.Renderer.DrawMenuItemBackground(new Forms.ToolStripItemRenderEventArgs(e.Graphics, this));
+            var scale = (Owner?.DeviceDpi ?? 96) / 96f;
+            var foreground = Enabled ? ForeColor : Drawing.Color.FromArgb(154, 164, 170);
+            var accent = Enabled && (Selected || Pressed) ? Drawing.Color.FromArgb(127, 195, 255) : Drawing.Color.FromArgb(186, 199, 209);
+            int size = (int)(16 * scale);
+            var bounds = new Drawing.Rectangle((int)(11 * scale), (Height - size) / 2, size, size);
+            if (icon != null) e.Graphics.DrawImage(icon, bounds);
+            else Forms.TextRenderer.DrawText(e.Graphics, glyph, SymbolFont, bounds, accent, Flags | Forms.TextFormatFlags.HorizontalCenter);
+
+            int left = (int)(36 * scale);
+            var label = new Drawing.Rectangle(left, 0, Math.Max(0, Width - left - (int)((HasDropDownItems ? 30 : 10) * scale)), Height);
+            Forms.TextRenderer.DrawText(e.Graphics, Text, Font, label, foreground, Flags | Forms.TextFormatFlags.EndEllipsis);
+            if (!HasDropDownItems) return;
+            var arrow = new Drawing.Rectangle(Width - (int)(28 * scale), 0, size, Height);
+            Forms.TextRenderer.DrawText(e.Graphics, "\uE76C", SymbolFont, arrow, accent, Flags | Forms.TextFormatFlags.HorizontalCenter);
         }
     }
 
@@ -1054,7 +1097,7 @@ public partial class MainWindow : Window
         {
             var scale = (Owner?.DeviceDpi ?? 96) / 96f;
             var textSize = Forms.TextRenderer.MeasureText(Text, Font, Drawing.Size.Empty, TextFlags);
-            var textX = (int)(30 * scale);
+            var textX = (int)(36 * scale);
             var rightPad = (int)(12 * scale);
             var minHeight = (int)(22 * scale);
             return new Drawing.Size(textX + textSize.Width + rightPad, Math.Max(minHeight, textSize.Height + (int)(6 * scale)));
@@ -1069,15 +1112,15 @@ public partial class MainWindow : Window
 
             if (IsCurrentlyUsed)
             {
-                var checkX = IndicatorColor is not null ? (int)(5 * scale) : (int)(10 * scale);
+                var checkX = IndicatorColor is not null ? (int)(6 * scale) : (int)(14 * scale);
                 var checkRect = new Drawing.Rectangle(checkX, 0, (int)(14 * scale), Height);
-                Forms.TextRenderer.DrawText(e.Graphics, "✓", Font, checkRect, textColor, TextFlags);
+                Forms.TextRenderer.DrawText(e.Graphics, "✓", Font, checkRect, Drawing.Color.FromArgb(111, 219, 162), TextFlags);
             }
 
             if (IndicatorColor is { } color)
             {
                 var dotSize = Math.Max(5.5f, 6f * scale);
-                var dotX = IsCurrentlyUsed ? 18f * scale : 12f * scale;
+                var dotX = IsCurrentlyUsed ? 21f * scale : 16f * scale;
                 var dotY = (Height - dotSize) / 2f;
 
                 var prevSmoothing = e.Graphics.SmoothingMode;
@@ -1087,7 +1130,7 @@ public partial class MainWindow : Window
                 e.Graphics.SmoothingMode = prevSmoothing;
             }
 
-            var textX = (int)(30 * scale);
+            var textX = (int)(36 * scale);
             var textRect = new Drawing.Rectangle(textX, 0, Math.Max(0, Width - textX - (int)(6 * scale)), Height);
             Forms.TextRenderer.DrawText(e.Graphics, Text, Font, textRect, textColor, TextFlags | Forms.TextFormatFlags.EndEllipsis);
         }
@@ -1102,7 +1145,7 @@ public partial class MainWindow : Window
             _icon = icon;
             Font = new Drawing.Font("Segoe UI", 9f, Drawing.FontStyle.Bold);
             ForeColor = Drawing.Color.FromArgb(242, 244, 245);
-            Margin = new Forms.Padding(8, 6, 8, 2);
+            Margin = new Forms.Padding(0, 6, 8, 2);
         }
 
         public override bool CanSelect => false;
@@ -1119,17 +1162,19 @@ public partial class MainWindow : Window
             e.Graphics.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
             e.Graphics.InterpolationMode = Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
 
-            var iconY = (Height - 16) / 2;
-            e.Graphics.DrawImage(_icon, 6, iconY, 16, 16);
+            var scale = (Owner?.DeviceDpi ?? 96) / 96f;
+            var size = (int)(16 * scale);
+            e.Graphics.DrawImage(_icon, (int)(3 * scale), (Height - size) / 2, size, size);
 
-            var textRect = new Drawing.Rectangle(26, 0, Width - 26, Height);
+            var left = (int)(28 * scale);
+            var textRect = new Drawing.Rectangle(left, 0, Width - left, Height);
             Forms.TextRenderer.DrawText(
                 e.Graphics,
                 Text,
                 Font,
                 textRect,
                 ForeColor,
-                Forms.TextFormatFlags.Left | Forms.TextFormatFlags.VerticalCenter | Forms.TextFormatFlags.NoPrefix);
+                Forms.TextFormatFlags.Left | Forms.TextFormatFlags.VerticalCenter | Forms.TextFormatFlags.NoPrefix | Forms.TextFormatFlags.NoPadding);
         }
     }
 
@@ -1140,7 +1185,7 @@ public partial class MainWindow : Window
             ForeColor = foreColor ?? Drawing.Color.FromArgb(184, 192, 197);
             Font = new Drawing.Font("Segoe UI", 8.5f, style);
             Margin = new Forms.Padding(4, 1, 14, 1);
-            // Keep left alignment once NormalizeItemWidths turns AutoSize off (labels
+            // Keep left alignment once SizeTrayRows turns AutoSize off (labels
             // otherwise default to MiddleCenter and appear centered).
             TextAlign = Drawing.ContentAlignment.MiddleLeft;
         }
@@ -1172,7 +1217,7 @@ public partial class MainWindow : Window
             Drawing.FontStyle style) : base(legacyText)
         {
             _percentText = percentText;
-            _detailText = "— " + detailText;
+            _detailText = detailText;
             _forecastText = forecastText;
             ForeColor = foreColor;
             Font = new Drawing.Font("Segoe UI", 8.5f, style);
@@ -1200,7 +1245,7 @@ public partial class MainWindow : Window
             var percentWidth = MeasureSingleLineWidth("100%", _numericFont);
             var detailWidth = MeasureSingleLineWidth(_detailText, Font);
             var hasForecast = !string.IsNullOrWhiteSpace(_forecastText);
-            var forecastWidth = hasForecast ? MeasureSingleLineWidth("~99h 59m", _numericFont) : 0;
+            var forecastWidth = MeasureSingleLineWidth(_forecastText, _numericFont);
 
             var totalWidth = left + percentWidth + gap + detailWidth + (hasForecast ? gap + forecastWidth : 0) + right;
             var measuredHeight = base.GetPreferredSize(constrainingSize).Height;
@@ -1215,7 +1260,7 @@ public partial class MainWindow : Window
             var percentWidth = MeasureSingleLineWidth("100%", _numericFont);
             var gap = (int)(8 * scale);
             var hasForecast = !string.IsNullOrWhiteSpace(_forecastText);
-            var forecastWidth = hasForecast ? MeasureSingleLineWidth("~99h 59m", _numericFont) : 0;
+            var forecastWidth = MeasureSingleLineWidth(_forecastText, _numericFont);
 
             var percentRect = new Drawing.Rectangle(left, 0, percentWidth, Height);
             var forecastRect = hasForecast

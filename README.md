@@ -41,6 +41,10 @@ The first time you click **×**, choose **Minimize to tray** to keep usage check
 
 Double-click the tray icon to reopen the window. **Quit** in the tray menu always exits immediately.
 
+Right-click the tray icon to check quotas or switch accounts. A check mark identifies the active account. A red dot means a limit has been reached. The time after **reset** counts down to the next reset. A value such as **~1h 33m** estimates how much longer you can work at your recent pace.
+
+![Windows tray menu with sample Codex accounts and the Add account submenu open for Codex, Claude and Antigravity IDE](docs/images/tray.png)
+
 ## Features
 
 | Task | Where to find it |
@@ -63,6 +67,21 @@ Open **Settings → Notifications**. Leave Agent Switcher running in the tray an
 | Telegram and Discord | Low, exhausted or restored quota, resets, sign-in issues, account switches, Auto-Failover, API budget changes and scheduled reports |
 
 ### Telegram
+
+Here are two example alerts for the same account. The first shows how much quota is left and when it resets. The second arrives when quota is available again, if you enabled recovery alerts.
+
+> ⚠️ **Quota running low**<br>
+> Codex · **Personal**
+>
+> 5h: **21% → 9%**<br>
+> Resets: **in 42m**
+
+> ✅ **Quota restored**<br>
+> Codex · **Personal**
+>
+> 5h: **0% → 100%**
+
+#### Connect a bot
 
 1. Create a bot with [@BotFather](https://t.me/BotFather). Paste the **Bot token** into the Telegram tab and click **Test**. You can leave **Chat ID** blank to connect by invitation.
 2. Under **Access to this PC**, click **Create code**. Send the displayed `/join` command to your bot in a private chat. Each code works once and expires in 10 minutes.

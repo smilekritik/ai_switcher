@@ -32,6 +32,19 @@ public sealed class AccountInterfaceTests
     }
 
     [Fact]
+    public void TrayOmitsZeroDurationInsteadOfRenderingAnUnavailableForecast()
+    {
+        var row = Row("Research", 0, 36);
+        var analysis = new WindowActiveBurnAnalysis(row.Profile.Id, "Research", AccountProvider.Codex, "hourly",
+            "5h", 0, null, [], 15, 1200, 30, 30, TimeSpan.Zero, ForecastConfidence.High, "",
+            30, ForecastSource.RecentAccount);
+        var estimate = new AccountForecastViewModel(analysis, "5h", true);
+        Assert.False(estimate.HasRemainingEstimate);
+        var positive = new AccountForecastViewModel(analysis with { ActiveWorkRemaining = TimeSpan.FromMinutes(1) }, "5h", true);
+        Assert.True(positive.HasRemainingEstimate);
+    }
+
+    [Fact]
     public void IncompleteLimitsFollowUsablePairs()
     {
         var rows = new[] { Row("A", null, null), Row("B", 100, null), Row("C", 1, 1), Row("D", 0, 15) };

@@ -74,7 +74,7 @@ foreach ($file in 'README.md', 'README.ru.md', 'CONTRIBUTING.md', 'SECURITY.md')
     Copy-Item -LiteralPath (Join-Path $repoRoot $file) -Destination $stageDir
 }
 $images = New-Item -ItemType Directory -Path (Join-Path $stageDir 'docs\images') -Force
-foreach ($file in 'accounts-dark.png', 'accounts-light.png') {
+foreach ($file in 'accounts-dark.png', 'accounts-light.png', 'tray.png', 'tray-ru.png') {
     Copy-Item -LiteralPath (Join-Path $repoRoot "docs\images\$file") -Destination $images.FullName
 }
 
