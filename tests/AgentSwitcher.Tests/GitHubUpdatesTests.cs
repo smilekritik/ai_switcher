@@ -1,4 +1,7 @@
 using System.Net;
+using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography;
 using AgentSwitcher.App;
 
 namespace AgentSwitcher.Tests;
@@ -51,6 +54,88 @@ public sealed class GitHubUpdatesTests
     {
         using var client = new HttpClient(new Handler(() => Reply(body)));
         Assert.Null(await new GitHubUpdates(client).CheckAsync(new Version(1, 0, 0), default));
+    }
+
+    [Theory]
+    [InlineData("v1.2.3", "sha256", true)]
+    [InlineData("v1.2.4", "sha256", false)]
+    [InlineData("v1.2.3", "sha1", false)]
+    public async Task ManualCheckReportsOlderReleaseAndOnlyAcceptsMatchingPackage(string fileVersion, string alg, bool valid)
+    {
+        var digest = new string('a', 64);
+        using var client = new HttpClient(new Handler(() => Reply($$"""
+            {"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":[
+              {"name":"AgentSwitcher-{{fileVersion}}-win-x64.zip","size":42,"state":"uploaded",
+               "digest":"{{alg}}:{{digest}}","browser_download_url":"https://example.org/file.zip"}]}
+            """)));
+        var updates = new GitHubUpdates(client);
+        var installed = new Version(2, 0, 0);
+        var release = await updates.LatestAsync(installed, default);
+        Assert.Equal(new Version(1, 2, 3, 0), release!.Version);
+        Assert.Null(await updates.CheckAsync(installed, default));
+        Assert.Equal(valid, release.Package != null);
+        if (valid)
+            Assert.Equal($"https://github.com/{GitHubUpdates.Repository}/releases/download/v1.2.3/AgentSwitcher-v1.2.3-win-x64.zip",
+                release.Package!.Download.AbsoluteUri);
+    }
+
+    private sealed class DownloadHandler(byte[] data) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new ByteArrayContent(data) });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StagesOnlyVerifiedApplication(bool validDigest)
+    {
+        using var archive = new MemoryStream();
+        var binary = typeof(GitHubUpdates).Assembly.Location;
+        using (var zip = new ZipArchive(archive, ZipArchiveMode.Create, true))
+            zip.CreateEntryFromFile(binary, "AgentSwitcher.exe");
+        var bytes = archive.ToArray();
+        var hash = validDigest ? Convert.ToHexString(SHA256.HashData(bytes)) : new string('0', 64);
+        using var client = new HttpClient(new DownloadHandler(bytes));
+        var url = new Uri("https://github.com/example");
+        var release = new AvailableUpdate(GitHubUpdates.Installed, url, new UpdatePackage(url, bytes.Length, hash));
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var file = Path.Combine(folder.FullName, "stage.tmp");
+            Task Stage() => UpdateInstaller.StageAsync(client, release, file, new Progress<int>(), default);
+            if (validDigest)
+            {
+                await Stage();
+                Assert.Equal(File.ReadAllBytes(binary), File.ReadAllBytes(file));
+            }
+            else
+            {
+                await Assert.ThrowsAsync<InvalidDataException>(Stage);
+                Assert.False(File.Exists(file));
+            }
+            Assert.False(File.Exists(file + ".zip"));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public void RestoresPinnedPathIfProcessCannotStart()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(folder.FullName, "AgentSwitcher.exe");
+            File.WriteAllText(path, "original");
+            File.WriteAllText(path + ".tmp", "new");
+            Assert.Throws<IOException>(() => UpdateInstaller.ReplaceAndStart(path, path + ".tmp", () =>
+            {
+                Assert.Equal("new", File.ReadAllText(path));
+                throw new IOException();
+            }));
+            Assert.Equal("original", File.ReadAllText(path));
+        }
+        finally { folder.Delete(true); }
     }
 
     private sealed class TestClock : TimeProvider, ITimer

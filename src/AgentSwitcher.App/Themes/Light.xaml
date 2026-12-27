@@ -12,6 +12,7 @@
     <SolidColorBrush x:Key="MutedTextBrush" Color="#53616C"/>
     <SolidColorBrush x:Key="ResetTextBrush" Color="#7135A9"/>
     <SolidColorBrush x:Key="SuccessBadgeBrush" Color="#E4F6EA"/>
+    <SolidColorBrush x:Key="SubscriptionOrangeBrush" Color="#A43F06"/>
     <SolidColorBrush x:Key="PlanBadgeBrush" Color="#E7F1FF"/>
     <SolidColorBrush x:Key="PlanTextBrush" Color="#135495"/>
     <Style x:Key="PlanBadge" TargetType="Border">

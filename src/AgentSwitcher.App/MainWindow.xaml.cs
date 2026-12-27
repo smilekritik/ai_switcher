@@ -26,6 +26,8 @@ public partial class MainWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer _windowSizeSaveTimer;
     private readonly CancellationTokenSource _updateLifetime = new();
     private AvailableUpdate? _availableUpdate;
+    private readonly GitHubUpdates _updates;
+    private UpdateDialog? _updateDialog;
 
     public MainWindow(MainWindowViewModel viewModel, INotificationMonitor notificationMonitor, TelegramBot telegramBot, GitHubUpdates updates)
     {
@@ -104,32 +106,78 @@ public partial class MainWindow : Window
         Closed += (_, _) => _telegramBot.GuestsChanged -= OnTelegramGuestsChanged;
         Closed += (_, _) => _telegramBot.CommandStateChanged -= OnTelegramCommandStateChanged;
         // The window can start hidden and never raise Loaded. The constructor runs once per GUI instance.
-        _ = updates.MonitorAsync(ShowAvailableUpdate, _updateLifetime.Token);
+        _updates = updates;
+        RefreshUpdateActions();
+        _ = updates.MonitorAsync(ShowAvailableUpdate, _updateLifetime.Token,
+            checkOnStart: System.Windows.Application.Current is not App { CheckOnLaunch: true });
     }
 
     private void ShowAvailableUpdate(AvailableUpdate update)
     {
         _availableUpdate = update;
         var version = GitHubUpdates.Display(update.Version);
-        UpdateVersions.Text = $"{GitHubUpdates.Display(GitHubUpdates.Installed)} → {version}  ↗";
-        UpdateButton.Visibility = Visibility.Visible;
-        if (!IsVisible)
+        RefreshUpdateActions();
+        if (!IsVisible && _updateDialog is null)
             _trayIcon.ShowBalloonTip(6000, "Agent Switcher", L10n.Format("UpdateNotice", version), Forms.ToolTipIcon.Info);
     }
 
-    private void OpenRelease_Click(object sender, RoutedEventArgs e) => OpenRelease();
+    private void CheckForUpdates_Click(object sender, RoutedEventArgs e) => CheckForUpdates();
 
-    private void OpenRelease()
+    private void RefreshUpdateActions()
     {
-        if (_availableUpdate is not { } update) return;
+        var title = _availableUpdate is { } update
+            ? L10n.Format("UpdateToVersion", GitHubUpdates.Display(update.Version))
+            : L10n.Get("CheckForUpdates");
+        UpdateLabel.Text = title;
+        UpdateButton.SetResourceReference(ForegroundProperty, _availableUpdate is null ? "TextBrush" : "SuccessBrush");
+        if (System.Windows.Application.Current is not App app || !UpdateInstaller.IsStandalone) return;
         try
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(update.ReleasePage.AbsoluteUri)
+            var list = new System.Windows.Shell.JumpList();
+            list.JumpItems.Add(new System.Windows.Shell.JumpTask
             {
-                UseShellExecute = true
-            })?.Dispose();
+                Title = title,
+                Description = $"Agent Switcher {GitHubUpdates.Display(GitHubUpdates.Installed)}",
+                ApplicationPath = Environment.ProcessPath!,
+                WorkingDirectory = AppContext.BaseDirectory,
+                Arguments = App.CheckUpdatesFlag,
+                IconResourcePath = Environment.ProcessPath!,
+                IconResourceIndex = 0
+            });
+            System.Windows.Shell.JumpList.SetJumpList(app, list);
         }
-        catch (System.ComponentModel.Win32Exception ex) { ShowError(ex.Message); }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or NotSupportedException)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
+    }
+
+    internal void CheckForUpdates()
+    {
+        if (_quitting || _closePending) return;
+        if (_updateDialog is not null) { _updateDialog.Activate(); return; }
+        if (OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible) is { } child) { child.Activate(); return; }
+        _updateDialog = new UpdateDialog(_updates, () => _viewModel.IsBusy || _switchingTargetName != null || _addingAccount);
+        if (IsVisible && WindowState != WindowState.Minimized)
+        {
+            _updateDialog.Owner = this;
+            _updateDialog.ShowInTaskbar = false;
+            _updateDialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        try
+        {
+            if (_updateDialog.ShowDialog() == true) Quit();
+            else if (_updateDialog.Latest is { } release)
+            {
+                if (release.Version > GitHubUpdates.Installed) ShowAvailableUpdate(release);
+                else if (_availableUpdate is not null)
+                {
+                    _availableUpdate = null;
+                    RefreshUpdateActions();
+                }
+            }
+        }
+        finally { _updateDialog = null; }
     }
 
     // Tray pop-ups for limit resets. Raised from the refresh thread, so marshal to the UI.
@@ -810,12 +858,6 @@ public partial class MainWindow : Window
             menu.Items.Add(autoFailoverItem);
         }
 
-        if (_availableUpdate is { } update)
-        {
-            var release = CreateTrayActionItem($"{L10n.Get("UpdateAvailable")} · {GitHubUpdates.Display(update.Version)} ↗");
-            release.Click += (_, _) => OpenRelease();
-            menu.Items.Add(release);
-        }
         var openAppItem = CreateTrayActionItem(L10n.T("Открыть Agent Switcher", "Open Agent Switcher"));
         openAppItem.Click += (_, _) => RestoreFromTray();
         menu.Items.Add(openAppItem);
@@ -1643,6 +1685,7 @@ public partial class MainWindow : Window
         if (_settingsLoaded && sender is ComboBox { SelectedItem: string language } && language != _viewModel.GeneralSettings.SelectedLanguage)
         {
             await _viewModel.SetLanguageAsync(language);
+            RefreshUpdateActions();
             RefreshTelegramCommandState();
         }
     }

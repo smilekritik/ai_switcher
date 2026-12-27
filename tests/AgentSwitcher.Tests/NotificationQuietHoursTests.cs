@@ -15,6 +15,11 @@ namespace AgentSwitcher.Tests;
 
 public sealed class NotificationQuietHoursTests : IDisposable
 {
+    // The end of a quiet period is exclusive. Keep the test away from both boundaries.
+    private readonly DateTime _now = DateTime.Now;
+    private string QuietStart => _now.AddHours(-2).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+    private string QuietEnd => _now.AddHours(2).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "AgentSwitcher_QH_" + Guid.NewGuid().ToString("N"));
 
     public void Dispose()
@@ -97,13 +102,12 @@ public sealed class NotificationQuietHoursTests : IDisposable
         await notifRepo.InitializeAsync();
         var secretStore = new DpapiNotificationSecretStore(paths);
 
-        // Quiet hours 00:00 to 23:59 (covering all day)
         var settings = await profileRepo.GetSettingsAsync();
         await profileRepo.SaveSettingsAsync(settings with
         {
             QuietHoursEnabled = true,
-            QuietHoursStart = "00:00",
-            QuietHoursEnd = "23:59",
+            QuietHoursStart = QuietStart,
+            QuietHoursEnd = QuietEnd,
             QuietHoursAllowCritical = false
         });
 
@@ -161,8 +165,8 @@ public sealed class NotificationQuietHoursTests : IDisposable
         await profileRepo.SaveSettingsAsync(settings with
         {
             QuietHoursEnabled = true,
-            QuietHoursStart = "00:00",
-            QuietHoursEnd = "23:59",
+            QuietHoursStart = QuietStart,
+            QuietHoursEnd = QuietEnd,
             QuietHoursAllowCritical = false
         });
 
@@ -221,8 +225,8 @@ public sealed class NotificationQuietHoursTests : IDisposable
         await profileRepo.SaveSettingsAsync(settings with
         {
             QuietHoursEnabled = true,
-            QuietHoursStart = "00:00",
-            QuietHoursEnd = "23:59",
+            QuietHoursStart = QuietStart,
+            QuietHoursEnd = QuietEnd,
             QuietHoursAllowCritical = false
         });
 
@@ -269,8 +273,8 @@ public sealed class NotificationQuietHoursTests : IDisposable
         await profileRepo.SaveSettingsAsync(settings with
         {
             QuietHoursEnabled = true,
-            QuietHoursStart = "00:00",
-            QuietHoursEnd = "23:59",
+            QuietHoursStart = QuietStart,
+            QuietHoursEnd = QuietEnd,
             QuietHoursAllowCritical = true // Critical override ON
         });
 
@@ -309,8 +313,8 @@ public sealed class NotificationQuietHoursTests : IDisposable
         await profileRepo.SaveSettingsAsync(settings with
         {
             QuietHoursEnabled = true,
-            QuietHoursStart = "00:00",
-            QuietHoursEnd = "23:59",
+            QuietHoursStart = QuietStart,
+            QuietHoursEnd = QuietEnd,
             QuietHoursAllowCritical = true // Critical override ON
         });
 
@@ -354,8 +358,8 @@ public sealed class NotificationQuietHoursTests : IDisposable
         await profileRepo.SaveSettingsAsync(settings with
         {
             QuietHoursEnabled = true,
-            QuietHoursStart = "00:00",
-            QuietHoursEnd = "23:59"
+            QuietHoursStart = QuietStart,
+            QuietHoursEnd = QuietEnd
         });
 
         var channel = NotificationChannelKind.Telegram;

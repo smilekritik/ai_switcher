@@ -85,7 +85,39 @@
                                 </Border>
                             </WrapPanel>
                             <TextBlock Grid.Row="2" Text="{Binding EmailText}" Style="{StaticResource Caption}" Margin="0,2,0,0" Visibility="{Binding HasEmail, Converter={StaticResource BoolToVisibility}}" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock Grid.Row="3" Text="{Binding SubscriptionRemaining}" ToolTip="{Binding SubscriptionDetails}" Style="{StaticResource Caption}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                            <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,3,0,0"
+                                        ToolTip="{Binding SubscriptionDetails}" AutomationProperties.Name="{Binding SubscriptionRemaining}">
+                                <TextBlock Text="{Binding SubscriptionLabel}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                                <Grid Margin="6,0,0,0" Visibility="{Binding HasSubscriptionDate, Converter={StaticResource BoolToVisibility}}">
+                                    <Grid.Style>
+                                        <Style TargetType="Grid">
+                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource MutedTextBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DurationTone}" Value="Green">
+                                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource SuccessBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding DurationTone}" Value="Amber">
+                                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource WarningBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding DurationTone}" Value="Orange">
+                                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource SubscriptionOrangeBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding DurationTone}" Value="Red">
+                                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource DangerBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Grid.Style>
+                                    <Border Background="{Binding Foreground, ElementName=Duration}" CornerRadius="5" Opacity="0.10"/>
+                                    <StackPanel Orientation="Horizontal" Margin="6,1">
+                                        <Path Stroke="{Binding Foreground, ElementName=Duration}" StrokeThickness="1.1"
+                                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              VerticalAlignment="Center" Margin="0,0,4,0"
+                                              Data="M 2,2 H 10 Q 11,2 11,3 V 10 Q 11,11 10,11 H 2 Q 1,11 1,10 V 3 Q 1,2 2,2 Z M 1,5 H 11 M 3.5,1 V 3 M 8.5,1 V 3"/>
+                                        <TextBlock x:Name="Duration" Text="{Binding DurationText}" FontSize="11" FontWeight="SemiBold"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
                         </Grid>
                     </Grid>
 
@@ -241,14 +273,6 @@
                     </Button>
                 </StackPanel>
                 <StackPanel Grid.Row="4">
-                    <Button x:Name="UpdateButton" Visibility="Collapsed" Style="{StaticResource SecondaryButton}"
-                            Height="Auto" Padding="10,8" Margin="0,0,0,8" Click="OpenRelease_Click"
-                            ToolTip="{DynamicResource OpenRelease}" AutomationProperties.Name="{DynamicResource UpdateAvailable}">
-                        <StackPanel>
-                            <TextBlock Text="{DynamicResource UpdateAvailable}" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}"/>
-                            <TextBlock x:Name="UpdateVersions" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,3,0,0"/>
-                        </StackPanel>
-                    </Button>
                     <Button x:Name="AnalyticsNavButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left" Margin="0,0,0,4" Click="AnalyticsNav_Click" AutomationProperties.Name="{Binding Analytics.AnalyticsText}">
                         <StackPanel Orientation="Horizontal">
                             <Grid Width="18" Height="18" Margin="0,0,10,0">
@@ -279,6 +303,16 @@
                                 <TextBlock Text="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/>
                             </Grid>
                             <TextBlock Text="{Binding GeneralSettings.AboutText}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="UpdateButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left"
+                            Margin="0,4,0,0" Click="CheckForUpdates_Click" AutomationProperties.Name="{Binding Text, ElementName=UpdateLabel}">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18" Margin="0,0,10,0">
+                                <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                            <TextBlock x:Name="UpdateLabel" Text="{DynamicResource CheckForUpdates}"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>

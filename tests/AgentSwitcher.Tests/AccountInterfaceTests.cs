@@ -49,6 +49,36 @@ public sealed class AccountInterfaceTests
         Assert.Equal("Subscription expired", Row("C", 90, 90, note: "subscription_until=2000-01-01").SubscriptionRemaining);
     }
 
+    [Theory]
+    [InlineData(31, SubscriptionTone.Green, "31 день")]
+    [InlineData(15, SubscriptionTone.Green, "15 дней")]
+    [InlineData(14, SubscriptionTone.Amber, "14 дней")]
+    [InlineData(11, SubscriptionTone.Amber, "11 дней")]
+    [InlineData(8, SubscriptionTone.Amber, "8 дней")]
+    [InlineData(7, SubscriptionTone.Orange, "7 дней")]
+    [InlineData(4, SubscriptionTone.Orange, "4 дня")]
+    [InlineData(3, SubscriptionTone.Red, "3 дня")]
+    [InlineData(1, SubscriptionTone.Red, "1 день")]
+    [InlineData(0, SubscriptionTone.Red, "Истекает сегодня")]
+    [InlineData(-1, SubscriptionTone.Red, "Истекла")]
+    public void SubscriptionBadgeUsesCalendarDays(int days, SubscriptionTone tone, string label)
+    {
+        var profile = Row("A", 80, 90, note: $"subscription_date={DateTime.Today.AddDays(days):yyyy-MM-dd}").Profile;
+        var row = new AccountRowViewModel(profile, null, english: false);
+        Assert.True(row.HasSubscriptionDate);
+        Assert.Equal(tone, row.DurationTone);
+        Assert.Equal(label, row.DurationText);
+    }
+
+    [Fact]
+    public void MissingSubscriptionDateHasNoCountdown()
+    {
+        var row = Row("B", 90, 90);
+        Assert.False(row.HasSubscriptionDate);
+        Assert.Equal(SubscriptionTone.Neutral, row.DurationTone);
+        Assert.Empty(row.DurationText);
+    }
+
     [Fact]
     public void SystemThemeFallsBackToDarkAndManualChoiceWins()
     {

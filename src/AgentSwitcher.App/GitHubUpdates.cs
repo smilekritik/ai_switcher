@@ -5,7 +5,9 @@ using System.Text.RegularExpressions;
 
 namespace AgentSwitcher.App;
 
-public sealed record AvailableUpdate(Version Version, Uri ReleasePage);
+public sealed record AvailableUpdate(Version Version, Uri ReleasePage, UpdatePackage? Package = null);
+
+public sealed record UpdatePackage(Uri Download, long Size, string Sha256);
 
 public sealed class GitHubUpdates(HttpClient client)
 {
@@ -16,6 +18,12 @@ public sealed class GitHubUpdates(HttpClient client)
         .Single(a => a.Key == "UpdateRepository").Value!;
 
     public async Task<AvailableUpdate?> CheckAsync(Version installed, CancellationToken token)
+    {
+        var release = await LatestAsync(installed, token).ConfigureAwait(false);
+        return release?.Version > Normalize(installed) ? release : null;
+    }
+
+    public async Task<AvailableUpdate?> LatestAsync(Version installed, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases/latest");
         request.Headers.UserAgent.ParseAdd($"AgentSwitcher/{Display(installed)}");
@@ -37,22 +45,44 @@ public sealed class GitHubUpdates(HttpClient client)
                 !Version.TryParse(tag.TrimStart('v', 'V'), out var parsed)) return null;
 
             var latest = Normalize(parsed);
-            if (latest <= Normalize(installed)) return null;
-            // Only link to the configured project, never a URL from a release body or asset.
-            return new AvailableUpdate(latest, new Uri($"https://github.com/{Repository}/releases/tag/{tag}"));
+            return new AvailableUpdate(latest, new Uri($"https://github.com/{Repository}/releases/tag/{tag}"),
+                FindPackage(root, tag, latest));
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
         catch (HttpRequestException) { return null; }
         catch (JsonException) { return null; }
     }
 
+    private static UpdatePackage? FindPackage(JsonElement root, string tag, Version version)
+    {
+        if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return null;
+        var name = $"AgentSwitcher-v{Display(version)}-win-x64.zip";
+        foreach (var asset in assets.EnumerateArray())
+        {
+            if (asset.ValueKind != JsonValueKind.Object ||
+                !asset.TryGetProperty("name", out var file) || file.ValueKind != JsonValueKind.String || file.GetString() != name ||
+                !asset.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.String || state.GetString() != "uploaded" ||
+                !asset.TryGetProperty("size", out var size) || size.ValueKind != JsonValueKind.Number ||
+                !size.TryGetInt64(out var bytes) || bytes is <= 0 or > 256 * 1024 * 1024 ||
+                !asset.TryGetProperty("digest", out var digest) || digest.ValueKind != JsonValueKind.String ||
+                !Regex.IsMatch(digest.GetString()!, @"\Asha256:[a-fA-F0-9]{64}\z")) continue;
+
+            // Build the URL from the configured repository, never from release text or asset links.
+            return new UpdatePackage(new Uri($"https://github.com/{Repository}/releases/download/{tag}/{name}"),
+                bytes, digest.GetString()![7..]);
+        }
+        return null;
+    }
+
     private static Version Normalize(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision));
 
-    public async Task MonitorAsync(Action<AvailableUpdate> notify, CancellationToken token, TimeProvider? clock = null)
+    public async Task MonitorAsync(Action<AvailableUpdate> notify, CancellationToken token, TimeProvider? clock = null,
+        bool checkOnStart = true)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromDays(7), clock ?? TimeProvider.System);
         try
         {
+            if (!checkOnStart && !await timer.WaitForNextTickAsync(token)) return;
             do
             {
                 var update = await CheckAsync(Installed, token);

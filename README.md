@@ -91,7 +91,7 @@ Create a separate code for each person. Use **Revoke access** to disconnect some
 
 - `%LOCALAPPDATA%\AgentSwitcher\` contains account settings (`app.db`), activity and usage history (`usage.db`), the session vault, backups and separate Codex data folders. Windows DPAPI protects saved credentials for the current Windows user.
 - `%USERPROFILE%\.agentswitcher\state.json` contains names, email addresses, account IDs and quota summaries for editor integration. Keep it private.
-- The app checks [GitHub Releases](https://github.com/smilekritik/ai_switcher/releases) at startup and every seven days while running. **Update available** opens the release page. Quit from the tray before replacing the executable. Downloads and installation are manual.
+- Agent Switcher checks [GitHub Releases](https://github.com/smilekritik/ai_switcher/releases) at startup and every seven days. Select **Check for updates** below **About** in the sidebar or right-click the pinned Windows taskbar icon. When an update is available, the button shows the new version. Select **Update and restart** to install it. Agent Switcher verifies the archive against the release's SHA-256 digest and replaces the executable in place, keeping your shortcut and settings. If automatic installation is unavailable, the dialog links to GitHub.
 
 ## Build from source
 

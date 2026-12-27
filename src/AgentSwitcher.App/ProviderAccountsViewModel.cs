@@ -1149,6 +1149,8 @@ public sealed record AppQuotaVisibilityOptionViewModel(
     string Label,
     bool IsVisible);
 
+public enum SubscriptionTone { Neutral, Green, Amber, Orange, Red }
+
 public sealed partial class AccountRowViewModel(
     AccountProfile profile,
     UsageSnapshot? usage,
@@ -1201,6 +1203,39 @@ public sealed partial class AccountRowViewModel(
     public string SubscriptionWeight => PlanPresentation.IsPaid ? "SemiBold" : "Normal";
 
     public DateOnly? SubscriptionEnd { get; } = ReadEndDate(profile, usage);
+    private DateOnly _subscriptionToday = DateOnly.FromDateTime(DateTime.Today);
+    private int? DaysLeft => SubscriptionEnd?.DayNumber - _subscriptionToday.DayNumber;
+    public bool HasSubscriptionDate => SubscriptionEnd.HasValue;
+    public SubscriptionTone DurationTone => DaysLeft switch
+    {
+        null => SubscriptionTone.Neutral,
+        <= 3 => SubscriptionTone.Red,
+        <= 7 => SubscriptionTone.Orange,
+        <= 14 => SubscriptionTone.Amber,
+        _ => SubscriptionTone.Green
+    };
+
+    public string SubscriptionLabel => HasSubscriptionDate
+        ? T("Подписка", "Subscription")
+        : PlanType.Equals("free", StringComparison.OrdinalIgnoreCase)
+            ? T("Бесплатный тариф", "Free plan")
+            : T("Срок подписки неизвестен", "Subscription date unknown");
+    public string DurationText => DaysLeft switch
+    {
+        null => "",
+        < 0 => T("Истекла", "Expired"),
+        0 => T("Истекает сегодня", "Ends today"),
+        1 => T("1 день", "1 day left"),
+        int days => T($"{days} {DayUnit(days)}", $"{days} days left")
+    };
+
+    private static string DayUnit(int days) => days % 100 is >= 11 and <= 14 ? "дней" : (days % 10) switch
+    {
+        1 => "день",
+        2 or 3 or 4 => "дня",
+        _ => "дней"
+    };
+
     private static DateOnly? ReadEndDate(AccountProfile profile, UsageSnapshot? usage)
     {
         if (DateOnly.TryParseExact(Metadata(profile.Note, "subscription_date"), "yyyy-MM-dd",
@@ -1210,22 +1245,13 @@ public sealed partial class AccountRowViewModel(
             DateTimeStyles.AssumeUniversal, out var until) ? DateOnly.FromDateTime(until.LocalDateTime) : null;
     }
 
-    public string SubscriptionRemaining
+    public string SubscriptionRemaining => DaysLeft switch
     {
-        get
-        {
-            if (SubscriptionEnd is not { } end)
-                return PlanType.Equals("free", StringComparison.OrdinalIgnoreCase)
-                    ? T("Бесплатный тариф", "Free plan") : T("Срок подписки неизвестен", "Subscription date unknown");
-            return (end.DayNumber - DateOnly.FromDateTime(DateTime.Today).DayNumber) switch
-            {
-                < 0 => T("Срок подписки истёк", "Subscription expired"),
-                0 => T("Подписка до сегодня", "Subscription ends today"),
-                1 => T("Подписка ещё на 1 день", "Subscription · 1 day left"),
-                var days => T($"Подписка · осталось {days} дн.", $"Subscription · {days} days left")
-            };
-        }
-    }
+        null => SubscriptionLabel,
+        < 0 => T("Срок подписки истёк", "Subscription expired"),
+        0 => T("Подписка заканчивается сегодня", "Subscription ends today"),
+        _ => $"{SubscriptionLabel} · {DurationText}"
+    };
 
     public string SubscriptionDetails => (SubscriptionEnd is { } end
         ? T($"Дата окончания подписки — {end:dd.MM.yyyy}", $"Subscription ends on {end:yyyy-MM-dd}")
@@ -1233,7 +1259,14 @@ public sealed partial class AccountRowViewModel(
 
     internal void NotifySubscriptionTick()
     {
-        if (SubscriptionEnd.HasValue) OnPropertyChanged(nameof(SubscriptionRemaining));
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        if (HasSubscriptionDate && today != _subscriptionToday)
+        {
+            _subscriptionToday = today;
+            OnPropertyChanged(nameof(SubscriptionRemaining));
+            OnPropertyChanged(nameof(DurationText));
+            OnPropertyChanged(nameof(DurationTone));
+        }
         OnPropertyChanged(nameof(SubscriptionDetails));
     }
 

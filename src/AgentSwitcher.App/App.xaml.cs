@@ -21,6 +21,8 @@ public partial class App : System.Windows.Application
     private CancellationTokenSource? _instanceListenerCancellation;
     private Task? _instanceListener;
     private volatile bool _restoreRequested;
+    internal const string CheckUpdatesFlag = "--check-updates";
+    internal bool CheckOnLaunch { get; private set; }
 
     public App()
     {
@@ -68,14 +70,26 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         if (await TryRunCredentialHelperAsync(e.Args)) { Shutdown(); return; }
+        if (e.Args is [UpdateInstaller.RestartFlag, var pid] && int.TryParse(pid, out var previous) && previous > 0 && previous != Environment.ProcessId)
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.GetProcessById(previous);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) { }
+        }
+        CheckOnLaunch = e.Args.Contains(CheckUpdatesFlag, StringComparer.OrdinalIgnoreCase);
         _instanceMutex = new Mutex(true, InstanceMutexName, out var isFirstInstance);
         if (!isFirstInstance)
         {
-            await SignalExistingInstanceAsync();
+            var sent = await SignalExistingInstanceAsync(CheckOnLaunch ? "UPDATE" : "SHOW");
             L10n.Apply(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("en", StringComparison.OrdinalIgnoreCase)
                 ? "English"
                 : "Русский");
-            new AlreadyRunningDialog().ShowDialog();
+            if (!CheckOnLaunch) new AlreadyRunningDialog().ShowDialog();
+            else if (!sent) AppDialog.ShowError(L10n.T("Не удалось связаться с Agent Switcher. Повторите попытку.", "Could not reach Agent Switcher. Please try again."));
             _instanceMutex.Dispose();
             _instanceMutex = null;
             Shutdown();
@@ -202,6 +216,7 @@ public partial class App : System.Windows.Application
         }
         if (_restoreRequested) window.RestoreFromTray();
         ShutdownMode = ShutdownMode.OnMainWindowClose;
+        if (CheckOnLaunch) _ = Dispatcher.BeginInvoke(window.CheckForUpdates);
     }
 
     private static async Task<bool> TryRunCredentialHelperAsync(string[] args)
@@ -259,12 +274,18 @@ public partial class App : System.Windows.Application
                         PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                     await pipe.WaitForConnectionAsync(cancellationToken);
                     using var reader = new StreamReader(pipe);
-                    if (string.Equals(await reader.ReadLineAsync(cancellationToken), "SHOW", StringComparison.Ordinal))
+                    var command = await reader.ReadLineAsync(cancellationToken);
+                    if (command is "SHOW" or "UPDATE")
                     {
-                        _restoreRequested = true;
                         await Dispatcher.InvokeAsync(() =>
                         {
-                            if (MainWindow is MainWindow window) window.RestoreFromTray();
+                            if (MainWindow is MainWindow window)
+                            {
+                                if (command == "UPDATE") Dispatcher.BeginInvoke(window.CheckForUpdates);
+                                else window.RestoreFromTray();
+                            }
+                            else if (command == "UPDATE") CheckOnLaunch = true;
+                            else _restoreRequested = true;
                         });
                     }
                 }
@@ -274,7 +295,7 @@ public partial class App : System.Windows.Application
         }, cancellationToken);
     }
 
-    private static async Task SignalExistingInstanceAsync()
+    private static async Task<bool> SignalExistingInstanceAsync(string command)
     {
         try
         {
@@ -282,9 +303,10 @@ public partial class App : System.Windows.Application
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             await pipe.ConnectAsync(timeout.Token);
             await using var writer = new StreamWriter(pipe) { AutoFlush = true };
-            await writer.WriteLineAsync("SHOW");
+            await writer.WriteLineAsync(command);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or TimeoutException) { }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or TimeoutException) { return false; }
     }
 
     private async void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

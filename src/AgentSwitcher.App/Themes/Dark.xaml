@@ -33,6 +33,7 @@
     <SolidColorBrush x:Key="MutedTextBrush" Color="{StaticResource MutedTextColor}"/>
     <SolidColorBrush x:Key="ResetTextBrush" Color="#C7A7FF"/>
     <SolidColorBrush x:Key="SuccessBadgeBrush" Color="#1C3829"/>
+    <SolidColorBrush x:Key="SubscriptionOrangeBrush" Color="#FFA76C"/>
     <SolidColorBrush x:Key="AvatarTextBrush" Color="White"/>
     <Style x:Key="PlanBadge" TargetType="Border">
         <Setter Property="Background" Value="{Binding SubscriptionBgColor}"/>
