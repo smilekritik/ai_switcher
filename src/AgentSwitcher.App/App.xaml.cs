@@ -149,6 +149,7 @@ public partial class App : System.Windows.Application
         services.AddSingleton<IProfilePackageService, ProfilePackageService>();
         services.AddSingleton<IStateSyncService, StateSyncService>();
         services.AddSingleton<IUsageRefreshService, UsageRefreshService>();
+        services.AddSingleton<CodexWindowService>();
         services.AddSingleton<IProfileIdentityService, ProfileIdentityService>();
         services.AddSingleton<ILiveSessionDetector, LiveSessionDetector>();
         services.AddSingleton<INotificationMonitor, NotificationMonitor>();

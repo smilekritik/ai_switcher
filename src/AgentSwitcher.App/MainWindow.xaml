@@ -335,6 +335,9 @@
                             <Button Style="{StaticResource AccountPrimaryActionButton}" Click="AddAccount_Click" Content="{Binding AddAccountText}" AutomationProperties.Name="{Binding AddAccountText}" Visibility="{Binding ShowLiveMismatchBanner, Converter={StaticResource InverseBoolean}, Mode=OneWay, FallbackValue=Visible}"/>
                             <Button Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="Refresh_Click" Content="{Binding RefreshText}" AutomationProperties.Name="{DynamicResource RefreshUsage}"/>
                             <Button Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="OfficialApi_Click" Content="{Binding OfficialApiText}" Visibility="{Binding ShowOfficialApi, Converter={StaticResource BoolToVisibility}}"/>
+                            <Button x:Name="StartWindowsButton" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"
+                                    Content="{DynamicResource StartWindows}" Click="StartWindows_Click"
+                                    ToolTip="{DynamicResource WindowHelp}" Visibility="{Binding IsCodexSelected, Converter={StaticResource BoolToVisibility}}"/>
                         </WrapPanel>
                         <TextBlock Text="{Binding OfficialApiUsageText}" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="{Binding ShowOfficialApi, Converter={StaticResource BoolToVisibility}}"/>
                     </StackPanel>
@@ -1020,6 +1023,12 @@
                             <ComboBox ItemsSource="{Binding SortOptions}" SelectedValuePath="Key" DisplayMemberPath="Value"
                                       SelectedValue="{Binding AccountSort, Mode=OneWay}" SelectionChanged="AccountSort_SelectionChanged"
                                       AutomationProperties.Name="{Binding AccountSortText}"/>
+                            <TextBlock Text="{DynamicResource WindowSettings}" Style="{StaticResource FieldLabel}" Margin="0,16,0,6"/>
+                            <TextBlock Text="{DynamicResource WindowDefault}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="{DynamicResource WindowModels}" Style="{StaticResource SecondaryButton}" Click="WindowModels_Click"/>
+                                <TextBlock x:Name="SavedWindowModel" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,10,0" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
                             <TextBlock Text="Codex Home" Style="{StaticResource FieldLabel}" Margin="0,16,0,6"/>
                             <TextBox Text="{Binding CodexHome, Mode=OneWay}" IsReadOnly="True" AutomationProperties.Name="Codex Home"/>
                             <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding LaunchAfterSwitch}" Click="SettingChanged_Click" Margin="0,14,0,0" AutomationProperties.Name="{Binding LaunchAfterText}"><TextBlock Text="{Binding LaunchAfterText}" FontWeight="SemiBold"/></CheckBox>

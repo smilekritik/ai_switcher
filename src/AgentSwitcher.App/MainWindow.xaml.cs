@@ -29,7 +29,8 @@ public partial class MainWindow : Window
     private readonly GitHubUpdates _updates;
     private UpdateDialog? _updateDialog;
 
-    public MainWindow(MainWindowViewModel viewModel, INotificationMonitor notificationMonitor, TelegramBot telegramBot, GitHubUpdates updates)
+    public MainWindow(MainWindowViewModel viewModel, INotificationMonitor notificationMonitor, TelegramBot telegramBot,
+        GitHubUpdates updates, CodexWindowService windows)
     {
         InitializeComponent();
         WindowTheme.Attach(this);
@@ -107,6 +108,8 @@ public partial class MainWindow : Window
         Closed += (_, _) => _telegramBot.CommandStateChanged -= OnTelegramCommandStateChanged;
         // The window can start hidden and never raise Loaded. The constructor runs once per GUI instance.
         _updates = updates;
+        _windows = windows;
+        _windows.Load();
         RefreshUpdateActions();
         _ = updates.MonitorAsync(ShowAvailableUpdate, _updateLifetime.Token,
             checkOnStart: System.Windows.Application.Current is not App { CheckOnLaunch: true });
@@ -125,6 +128,7 @@ public partial class MainWindow : Window
 
     private void RefreshUpdateActions()
     {
+        RefreshWindowModel();
         var title = _availableUpdate is { } update
             ? L10n.Format("UpdateToVersion", GitHubUpdates.Display(update.Version))
             : L10n.Get("CheckForUpdates");

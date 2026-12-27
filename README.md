@@ -57,6 +57,16 @@ Right-click the tray icon to check quotas or switch accounts. A check mark ident
 | Automate switching | **Settings → Automation** controls background refresh and Auto-Failover. Auto-Failover is off by default. Keep automatic refresh enabled if you use it. |
 | Connect a gateway | **API gateways** manages OpenAI- and Anthropic-compatible connections. Balance reporting depends on the configured endpoint. |
 
+### Start five-hour windows in Codex
+
+1. On the **Codex** page, select **Start 5h windows**. Agent Switcher checks which models each enabled account can use. Scanning sends no prompts.
+2. Choose a model. The number beside it shows how many accounts list it. Uncheck any accounts you want to skip, or use **Clear all** and pick individual accounts.
+3. Select **Send “1”** to send one message per selected account in a temporary Codex chat. Your active account stays selected. Each message uses quota. **Stop** cancels the remaining work.
+
+The results show each account's reset time when available. An active window may keep its original reset time. A completed message alone does not confirm a new window. Agent Switcher skips paused profiles, duplicate sessions, accounts with exhausted quota and accounts without the chosen model.
+
+This feature requires Codex Desktop or a compatible Codex CLI installed via npm on Windows. Set a default under **Settings → General → Start 5-hour windows → Choose model**. You can override it for one run.
+
 ## Notifications
 
 Open **Settings → Notifications**. Leave Agent Switcher running in the tray and enable automatic refresh under **Settings → Automation**. The refresh interval determines how soon the app detects a quota change.

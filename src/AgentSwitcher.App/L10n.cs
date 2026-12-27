@@ -9,6 +9,11 @@ public static class L10n
     private static readonly IReadOnlyDictionary<string, (string Ru, string En)> Strings =
         new Dictionary<string, (string, string)>
         {
+            ["StartWindows"] = ("Запустить 5 ч", "Start 5h windows"),
+            ["WindowSettings"] = ("Запуск 5-часовых окон", "Start 5-hour windows"),
+            ["WindowHelp"] = ("Выберите модель и аккаунты. Каждый отмеченный аккаунт отправит «1» во временный чат Codex. Запрос расходует лимиты. Активный аккаунт не изменится.", "Choose a model and accounts. Each selected account sends “1” in a temporary Codex chat. This uses quota and keeps your current account active."),
+            ["WindowDefault"] = ("Модель по умолчанию для «Запустить 5 ч». Перед отправкой можно выбрать другую модель и снять галочки с аккаунтов.", "Default model for Start 5h windows. You can change it and uncheck accounts before sending."),
+            ["WindowModels"] = ("Выбрать модель", "Choose model"),
             ["LocalSession"] = ("Локальная сессия обнаружена", "Local session detected"),
             ["LastUsed"] = ("Последнее: ", "Last used: "),
             ["QuotaData"] = ("Данные лимитов", "Usage data"),
