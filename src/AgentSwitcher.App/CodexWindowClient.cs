@@ -167,7 +167,22 @@ internal sealed class CodexWindowProtocol(TextReader reader, TextWriter writer, 
             if (data.GetProperty("threadId").GetString() == threadId && data.GetProperty("turn").GetProperty("id").GetString() == turnId)
                 turn = data.GetProperty("turn");
         }
-        if (turn.GetProperty("status").GetString() != "completed") throw new InvalidOperationException();
+        if (turn.GetProperty("status").GetString() != "completed")
+        {
+            if (turn.TryGetProperty("error", out var error) && ModelRejected(error)) throw new NotSupportedException();
+            throw new InvalidOperationException();
+        }
+    }
+
+    internal static bool ModelRejected(JsonElement error)
+    {
+        if (error.ValueKind != JsonValueKind.Object) return false;
+        if (error.TryGetProperty("code", out var code) && code.ToString() is "model_not_found" or "unsupported_model") return true;
+        if (!error.TryGetProperty("message", out var detail) || detail.ValueKind != JsonValueKind.String) return false;
+        var message = detail.GetString()!.ToLowerInvariant();
+        return message.Contains("model") && (message.Contains("not supported") || message.Contains("unsupported")
+            || message.Contains("not found") || message.Contains("not available") || message.Contains("does not exist")
+            || message.Contains("no access") || message.Contains("do not have access"));
     }
 
     private Task WriteAsync(object message, CancellationToken token) =>
@@ -181,7 +196,11 @@ internal sealed class CodexWindowProtocol(TextReader reader, TextWriter writer, 
         {
             var reply = await ReadAsync(token);
             if (!reply.TryGetProperty("id", out var serial) || serial.ValueKind != JsonValueKind.Number || serial.GetInt32() != id) continue;
-            if (reply.TryGetProperty("error", out _)) throw new InvalidOperationException(method);
+            if (reply.TryGetProperty("error", out var error))
+            {
+                if (method is "thread/start" or "turn/start" && ModelRejected(error)) throw new NotSupportedException();
+                throw new InvalidOperationException(method);
+            }
             return reply.GetProperty("result");
         }
     }

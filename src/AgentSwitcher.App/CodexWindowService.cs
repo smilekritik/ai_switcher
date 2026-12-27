@@ -7,9 +7,8 @@ using AgentSwitcher.Infrastructure;
 namespace AgentSwitcher.App;
 
 internal sealed record WindowModel(string Id, string Name);
-internal enum WindowOutcome { Scanned, Sent, Unavailable, Login, Exhausted, Duplicate, Timeout, Failed, MissingCli }
-internal sealed record WindowResult(string Name, WindowOutcome Outcome, IReadOnlyList<WindowModel>? Models = null,
-    DateTimeOffset? ResetAt = null, DateTimeOffset? PreviousReset = null)
+internal enum WindowOutcome { Sent, Unavailable, Login, Exhausted, Duplicate, Timeout, Failed, MissingCli }
+internal sealed record WindowResult(string Name, WindowOutcome Outcome, DateTimeOffset? ResetAt = null, DateTimeOffset? PreviousReset = null)
 {
     public bool SameWindow => PreviousReset is { } before && ResetAt is { } after &&
         (after - before).Duration() <= TimeSpan.FromMinutes(1);
@@ -21,6 +20,7 @@ internal sealed record WindowRequest(WindowModel Model, IReadOnlySet<Guid> Profi
 internal sealed class WindowSelection
 {
     private readonly HashSet<Guid> _excluded = [];
+    public bool Includes(Guid id) => !_excluded.Contains(id);
 
     public void Set(Guid id, bool selected)
     {
@@ -28,13 +28,10 @@ internal sealed class WindowSelection
         else _excluded.Add(id);
     }
 
-    public static bool Supports(WindowStep step, WindowModel? model) =>
-        model != null && step.Result?.Models?.Any(m => m.Id == model.Id) == true;
-
-    public WindowRequest? CreateRequest(IEnumerable<WindowStep> rows, WindowModel? model)
+    public WindowRequest? CreateRequest(IEnumerable<Guid> profiles, WindowModel? model)
     {
         if (model == null) return null;
-        var ids = rows.Where(r => Supports(r, model) && !_excluded.Contains(r.Id)).Select(r => r.Id).ToHashSet();
+        var ids = profiles.Where(Includes).ToHashSet();
         return ids.Count == 0 ? null : new WindowRequest(model, ids);
     }
 }
@@ -43,12 +40,14 @@ public sealed class CodexWindowService(AppPaths paths, IProfileRepository reposi
     ILiveAuthStore live, IAuthSessionInspector inspector, IUsageRefreshService usage)
 {
     private readonly string _settings = Path.Combine(paths.Root, "codex-window-model.json");
+    internal WindowModelCatalog Catalog { get; } = new(paths.Root, TimeProvider.System);
     private int _running;
 
     internal WindowModel? Selected { get; private set; }
 
     internal void Load()
     {
+        Catalog.Load();
         try
         {
             if (File.Exists(_settings) && JsonSerializer.Deserialize<WindowModel>(File.ReadAllText(_settings)) is { } model &&
@@ -57,8 +56,14 @@ public sealed class CodexWindowService(AppPaths paths, IProfileRepository reposi
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
     }
 
-    internal void Save(WindowModel model)
+    internal void Save(WindowModel? model)
     {
+        if (model == null)
+        {
+            File.Delete(_settings);
+            Selected = null;
+            return;
+        }
         File.WriteAllText(_settings + ".tmp", JsonSerializer.Serialize(model));
         File.Move(_settings + ".tmp", _settings, true);
         Selected = model;
@@ -69,18 +74,53 @@ public sealed class CodexWindowService(AppPaths paths, IProfileRepository reposi
                             (request == null || request.ProfileIds.Contains(p.Id)))
             .OrderByDescending(p => p.IsActive).ThenBy(p => p.DisplayName);
 
-    internal static IEnumerable<(WindowModel Model, int Count)> Choices(IEnumerable<WindowResult> results) =>
-        results.SelectMany(r => r.Models ?? []).GroupBy(m => m.Id, StringComparer.Ordinal)
-            .Select(g => (Model: g.First(), Count: g.Count()))
-            .OrderByDescending(x => x.Count).ThenBy(x => x.Model.Name);
+    internal async Task<List<AccountProfile>> AccountsAsync(Guid? only, CancellationToken token) =>
+        Targets(await repository.GetProfilesAsync(token)).Where(p => only == null || p.Id == only).ToList();
 
-    internal async Task RunAsync(WindowRequest? request, IProgress<WindowStep> progress,
+    internal static AccountProfile? CatalogAccount(IEnumerable<AccountProfile> accounts) =>
+        accounts.FirstOrDefault(x => x.Status != AccountStatus.ReauthRequired);
+
+    internal Task<ModelCatalog> ModelsAsync(AccountProfile account, CancellationToken token, ModelCatalog? rejected = null) =>
+        Catalog.GetAsync(async ct =>
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            await using var server = new CodexWindowClient();
+            await LoginAsync(server.Protocol, account, null, timeout.Token);
+            return await server.Protocol.ModelsAsync(timeout.Token);
+        }, token, rejected);
+
+    internal async Task MaintainCatalogAsync(CancellationToken token)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(5), token);
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                if (!Catalog.Fresh && (await repository.GetSettingsAsync(token)).TrackCodex)
+                {
+                    var first = CatalogAccount(await AccountsAsync(null, token));
+                    if (first != null) await Task.Run(() => ModelsAsync(first, token), token);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Exception) { /* Keep the last successful list available offline. */ }
+            var age = DateTimeOffset.UtcNow - Catalog.Current?.UpdatedAt;
+            var delay = age is { } elapsed && elapsed >= TimeSpan.Zero && elapsed < WindowModelCatalog.Lifetime
+                ? WindowModelCatalog.Lifetime - elapsed : WindowModelCatalog.Lifetime;
+            await Task.Delay(delay, token);
+        }
+    }
+
+    internal async Task RunAsync(WindowRequest request, IProgress<WindowStep> progress,
         CancellationToken token)
     {
         if (Interlocked.Exchange(ref _running, 1) != 0) throw new InvalidOperationException();
         try
         {
-            var model = request?.Model;
+            var model = request.Model;
+            var catalog = Catalog.Current;
+            AccountProfile? rejected = null;
             var profiles = Targets(await repository.GetProfilesAsync(token), request).ToList();
             var seen = new HashSet<string>();
             for (var i = 0; i < profiles.Count; i++)
@@ -89,7 +129,7 @@ public sealed class CodexWindowService(AppPaths paths, IProfileRepository reposi
                 var profile = profiles[i];
                 progress.Report(new(i, profiles.Count, profile.Id, profile.DisplayName, null));
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                timeout.CancelAfter(TimeSpan.FromSeconds(model == null ? 30 : 80));
+                timeout.CancelAfter(TimeSpan.FromSeconds(80));
                 WindowResult result;
                 try { result = await ProcessAsync(profile, model, seen, timeout.Token); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -99,47 +139,56 @@ public sealed class CodexWindowService(AppPaths paths, IProfileRepository reposi
                 {
                     result = new(profile.DisplayName, WindowOutcome.Login);
                 }
+                catch (NotSupportedException)
+                {
+                    rejected ??= profile;
+                    result = new(profile.DisplayName, WindowOutcome.Unavailable);
+                }
                 catch (Exception) { result = new(profile.DisplayName, WindowOutcome.Failed); }
                 progress.Report(new(i + 1, profiles.Count, profile.Id, profile.DisplayName, result));
+            }
+            if (rejected != null && catalog != null && !token.IsCancellationRequested)
+            {
+                // Refresh once per batch. A failed turn must never be resubmitted.
+                try { await ModelsAsync(rejected, token, catalog); }
+                catch (Exception) { /* Keep the original account results. */ }
             }
         }
         finally { Volatile.Write(ref _running, 0); }
     }
 
-    private async Task<WindowResult> ProcessAsync(AccountProfile profile, WindowModel? model, HashSet<string> seen, CancellationToken token)
+    private async Task<bool> LoginAsync(CodexWindowProtocol client, AccountProfile profile, HashSet<string>? seen, CancellationToken token)
     {
-        DateTimeOffset? previousReset = null;
-        if (model != null)
+        var session = await SessionAsync(profile, token);
+        try
         {
-            var refreshed = await usage.RefreshOneAsync(profile.Id, token);
-            if (refreshed?.Current is not { Success: true } current)
-                return new(profile.DisplayName, refreshed?.CurrentStatus == AccountStatus.ReauthRequired ? WindowOutcome.Login : WindowOutcome.Failed);
-            if (AccountStatusMapper.IsQuotaExhausted(AccountProvider.Codex, current))
-                return new(profile.DisplayName, WindowOutcome.Exhausted);
-            previousReset = current.Windows.FirstOrDefault(q => q.WindowSeconds == 18000)?.ResetAt;
+            var identity = session.UserFingerprint ?? session.Fingerprint;
+            if (seen != null && !seen.Add(identity)) return false;
+            using var document = JsonDocument.Parse(session.AuthBytes);
+            var root = document.RootElement;
+            var tokens = root.TryGetProperty("tokens", out var nested) ? nested : root;
+            var access = tokens.TryGetProperty("access_token", out var value) ? value.GetString() : root.GetProperty("access_token").GetString();
+            if (string.IsNullOrEmpty(access)) throw new UnauthorizedAccessException();
+            await client.LoginAsync(access, session.AccountId, token);
+            return true;
         }
+        finally { CryptographicOperations.ZeroMemory(session.AuthBytes); }
+    }
+
+    private async Task<WindowResult> ProcessAsync(AccountProfile profile, WindowModel model, HashSet<string> seen, CancellationToken token)
+    {
+        var refreshed = await usage.RefreshOneAsync(profile.Id, token);
+        if (refreshed?.Current is not { Success: true } current)
+            return new(profile.DisplayName, refreshed?.CurrentStatus == AccountStatus.ReauthRequired ? WindowOutcome.Login : WindowOutcome.Failed);
+        if (AccountStatusMapper.IsQuotaExhausted(AccountProvider.Codex, current))
+            return new(profile.DisplayName, WindowOutcome.Exhausted);
+        var previousReset = current.Windows.FirstOrDefault(q => q.WindowSeconds == 18000)?.ResetAt;
 
         await using (var server = new CodexWindowClient())
         {
-            var client = server.Protocol;
-            var session = await SessionAsync(profile, token);
-            try
-            {
-                var identity = session.UserFingerprint ?? session.Fingerprint;
-                if (!seen.Add(identity)) return new(profile.DisplayName, WindowOutcome.Duplicate);
-                using var document = JsonDocument.Parse(session.AuthBytes);
-                var root = document.RootElement;
-                var tokens = root.TryGetProperty("tokens", out var nested) ? nested : root;
-                var access = tokens.TryGetProperty("access_token", out var value) ? value.GetString() : root.GetProperty("access_token").GetString();
-                if (string.IsNullOrEmpty(access)) throw new UnauthorizedAccessException();
-                await client.LoginAsync(access, session.AccountId, token);
-            }
-            finally { CryptographicOperations.ZeroMemory(session.AuthBytes); }
-
-            var models = await client.ModelsAsync(token);
-            if (model == null) return new(profile.DisplayName, WindowOutcome.Scanned, models);
-            if (!models.Any(m => m.Id == model.Id)) return new(profile.DisplayName, WindowOutcome.Unavailable);
-            await client.SendOneAsync(model.Id, token);
+            if (!await LoginAsync(server.Protocol, profile, seen, token))
+                return new(profile.DisplayName, WindowOutcome.Duplicate);
+            await server.Protocol.SendOneAsync(model.Id, token);
         }
 
         DateTimeOffset? reset = null;

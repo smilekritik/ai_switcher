@@ -50,6 +50,7 @@ New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 Write-Host "`n[3/5] Publishing single-file build" -ForegroundColor Yellow
 $publishArgs = @(
     'publish', $projectPath,
+    '--artifacts-path', (Join-Path $repoRoot "artifacts\release-build\$releaseName"),
     "-p:Version=$Version",
     '-c', $Configuration,
     '-r', $Runtime,

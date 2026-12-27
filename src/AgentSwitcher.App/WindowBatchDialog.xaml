@@ -19,7 +19,7 @@
                        TextWrapping="Wrap" FontSize="13" LineHeight="19"/>
         </StackPanel>
         <DockPanel Grid.Row="1" x:Name="Selection">
-            <Button DockPanel.Dock="Right" x:Name="ScanButton" Click="Scan_Click" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"/>
+            <Button DockPanel.Dock="Right" x:Name="ScanButton" Click="Retry_Click" Visibility="Collapsed" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"/>
             <ComboBox x:Name="Models" VerticalAlignment="Center" DisplayMemberPath="Label"
                       SelectionChanged="Selection_Changed" AutomationProperties.Name="{DynamicResource WindowModels}"/>
         </DockPanel>

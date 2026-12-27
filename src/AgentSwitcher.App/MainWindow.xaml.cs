@@ -110,6 +110,7 @@ public partial class MainWindow : Window
         _updates = updates;
         _windows = windows;
         _windows.Load();
+        _ = _windows.MaintainCatalogAsync(_updateLifetime.Token);
         RefreshUpdateActions();
         _ = updates.MonitorAsync(ShowAvailableUpdate, _updateLifetime.Token,
             checkOnStart: System.Windows.Application.Current is not App { CheckOnLaunch: true });

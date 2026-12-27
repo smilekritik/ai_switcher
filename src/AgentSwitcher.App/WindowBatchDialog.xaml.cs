@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using AgentSwitcher.Core;
 using CheckBox = System.Windows.Controls.CheckBox;
 using static AgentSwitcher.App.L10n;
 
@@ -9,11 +10,11 @@ namespace AgentSwitcher.App;
 
 public partial class WindowBatchDialog : Window
 {
-    private sealed record Choice(WindowModel Model, string Label);
+    private sealed record Choice(WindowModel? Model, string Label);
     private readonly CodexWindowService _service;
     private readonly bool _settingsOnly;
     private readonly WindowSelection _selection = new();
-    private readonly List<WindowStep> _rows = [];
+    private readonly Guid? _only;
     private readonly Dictionary<Guid, CheckBox> _checks = [];
     private CancellationTokenSource? _running;
     private bool _closePending;
@@ -21,18 +22,21 @@ public partial class WindowBatchDialog : Window
 
     private WindowModel? SelectedModel => (Models.SelectedItem as Choice)?.Model;
 
-    internal WindowBatchDialog(CodexWindowService service, bool settingsOnly)
+    internal WindowBatchDialog(CodexWindowService service, bool settingsOnly, Guid? only = null)
     {
         InitializeComponent();
         WindowTheme.Attach(this);
         _service = service;
         _settingsOnly = settingsOnly;
+        _only = only;
         MaxHeight = SystemParameters.WorkArea.Height - 24;
-        Heading.Text = settingsOnly ? Get("WindowModels") : Get("WindowSettings");
-        Explanation.Text = Get(settingsOnly ? "WindowDefault" : "WindowHelp");
-        ScanButton.Content = T("Сканировать", "Scan models");
+        Heading.Text = settingsOnly ? Get("WindowModels") : Get(only == null ? "WindowSettings" : "StartOneWindow");
+        Explanation.Text = only == null ? Get(settingsOnly ? "WindowDefault" : "WindowHelp")
+            : T("Отправить «1» во временный чат этого аккаунта? Запрос расходует лимиты. Активный аккаунт не изменится.",
+                "Send “1” in a temporary chat for this account? This uses quota and keeps your current account active.");
+        ScanButton.Content = T("Повторить", "Retry");
         SaveButton.Content = settingsOnly ? T("Сохранить", "Save") : T("Отправить «1»", "Send “1”");
-        Loaded += async (_, _) => await RunAsync(null);
+        Loaded += async (_, _) => await PrepareAsync();
         Closing += (_, e) =>
         {
             if (_running == null) return;
@@ -42,31 +46,108 @@ public partial class WindowBatchDialog : Window
         };
     }
 
-    private async void Scan_Click(object sender, RoutedEventArgs e) => await RunAsync(null);
+    private async void Retry_Click(object sender, RoutedEventArgs e) => await PrepareAsync();
 
-    private async Task RunAsync(WindowRequest? request)
+    private void Busy(bool busy)
+    {
+        ProgressBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        ProgressBar.IsIndeterminate = busy;
+        CancelButton.Content = busy ? T("Остановить", "Stop") : T("Закрыть", "Close");
+        Models.IsEnabled = !busy;
+        if (!busy)
+        {
+            _running = null;
+            if (_closePending) Close();
+        }
+    }
+
+    private async Task PrepareAsync()
     {
         if (_running != null || Started) return;
         using var lifetime = _running = new CancellationTokenSource();
-        var preferred = SelectedModel?.Id ?? _service.Selected?.Id ?? "gpt-6-luna";
-        if (request != null)
-        {
-            Started = true;
-            Selection.Visibility = SaveButton.Visibility = Visibility.Collapsed;
-            Explanation.Text = request.Model.Name + "  ·  " + T("Запрос «1»", "Prompt “1”");
-        }
-
-        _rows.Clear();
+        Busy(true);
+        var previousChoice = (Models.SelectedItem as Choice)?.Model?.Id;
+        Models.ItemsSource = null;
         _checks.Clear();
         ResultRows.Children.Clear();
-        RowsFrame.Visibility = ToggleAll.Visibility = Visibility.Collapsed;
-        Models.ItemsSource = null;
-        ScanButton.IsEnabled = Models.IsEnabled = SaveButton.IsEnabled = false;
-        CancelButton.Content = T("Остановить", "Stop");
-        var activity = Started ? T("Отправка", "Sending") : T("Поиск моделей", "Scanning models");
+        RowsFrame.Visibility = ToggleAll.Visibility = ScanButton.Visibility = Visibility.Collapsed;
+        SaveButton.IsEnabled = false;
+        Status.Text = T("Загрузка моделей…", "Loading models…");
+        ModelCatalog? catalog = null;
+        List<AccountProfile> accounts = [];
+        try
+        {
+            accounts = await _service.AccountsAsync(_only, lifetime.Token);
+            if (accounts.Count == 0)
+            {
+                Status.Text = T("Нет доступных аккаунтов Codex.", "No eligible Codex accounts.");
+                return;
+            }
+            var first = CodexWindowService.CatalogAccount(accounts) ?? accounts[0];
+            catalog = _service.Catalog.Fresh ? _service.Catalog.Current
+                : await Task.Run(() => _service.ModelsAsync(first, lifetime.Token));
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+            Status.Text = T("Загрузка остановлена.", "Loading stopped.");
+        }
+        catch (Exception ex)
+        {
+            catalog = _service.Catalog.Current;
+            Status.Text = ex is FileNotFoundException { Message: "Codex CLI" }
+                ? T("Не найден Codex CLI.", "Codex CLI not found.")
+                : T("Не удалось получить модели. Проверьте вход в Codex.", "Could not load models. Check your Codex sign-in.");
+        }
+        finally { Busy(false); }
+        if (_closePending) return;
+        if (catalog == null || !_service.Catalog.Fresh) ScanButton.Visibility = Visibility.Visible;
+        if (catalog == null || accounts.Count == 0) return;
+
+        var options = catalog.Models.Select(m => new Choice(m, m.Name)).ToList();
+        var recommended = options.FirstOrDefault(c => c.Model?.Id == catalog.RecommendedId);
+        var preferredId = previousChoice ?? _service.Selected?.Id;
+        var preferred = options.FirstOrDefault(c => c.Model?.Id == preferredId);
+        if (_settingsOnly)
+        {
+            var auto = new Choice(null, T("Авто", "Auto") + (recommended == null ? "" : " · " + recommended.Label));
+            options.Insert(0, auto);
+            preferred ??= auto;
+        }
+        else
+        {
+            if (preferredId == null) preferred = recommended;
+            foreach (var account in accounts)
+            {
+                var name = new TextBlock { Text = account.DisplayName, TextTrimming = TextTrimming.CharacterEllipsis,
+                    ToolTip = account.DisplayName, VerticalAlignment = VerticalAlignment.Center };
+                var box = new CheckBox { Content = name, Margin = new Thickness(0), MinHeight = 36, IsChecked = _selection.Includes(account.Id) };
+                AutomationProperties.SetName(box, account.DisplayName);
+                _checks.Add(account.Id, box);
+                box.Click += (_, _) => { _selection.Set(account.Id, box.IsChecked == true); RefreshCount(); };
+                ResultRows.Children.Add(box);
+            }
+            RowsFrame.Visibility = Visibility.Visible;
+        }
+        Models.ItemsSource = options;
+        Models.SelectedItem = preferred;
+        Models.ToolTip = _service.Catalog.Fresh
+            ? T("Общий список с одного аккаунта. Доступ может отличаться.", "Shared list from one account. Availability may vary.")
+            : T("Используется сохранённый список.", "Using the last saved list.");
+        RefreshCount();
+    }
+
+    private async Task SendAsync(WindowRequest request)
+    {
+        using var lifetime = _running = new CancellationTokenSource();
+        Started = true;
+        Selection.Visibility = SaveButton.Visibility = ToggleAll.Visibility = Visibility.Collapsed;
+        Explanation.Text = request.Model.Name + "  ·  " + T("Запрос «1»", "Prompt “1”");
+        ResultRows.Children.Clear();
+        RowsFrame.Visibility = Visibility.Collapsed;
+        Busy(true);
+        var sent = 0;
+        var activity = T("Отправка", "Sending");
         Status.Text = activity + "…";
-        ProgressBar.Visibility = Visibility.Visible;
-        ProgressBar.IsIndeterminate = true;
         var progress = new Progress<WindowStep>(step =>
         {
             if (_running != lifetime) return;
@@ -74,113 +155,63 @@ public partial class WindowBatchDialog : Window
             ProgressBar.IsIndeterminate = false;
             ProgressBar.Maximum = step.Total;
             ProgressBar.Value = step.Index;
-            if (step.Result == null) return;
-            _rows.Add(step);
-            AddRow(step, false);
+            if (step.Result is not { } result) return;
+            if (result.Outcome == WindowOutcome.Sent) sent++;
+            var line = new DockPanel { MinHeight = 36 };
+            var status = new TextBlock { Text = ResultText(result), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            status.SetResourceReference(ForegroundProperty, result.Outcome == WindowOutcome.Sent ? "SuccessBrush" : "WarningBrush");
+            DockPanel.SetDock(status, Dock.Right);
+            line.Children.Add(status);
+            line.Children.Add(new TextBlock { Text = step.Name, TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center, ToolTip = step.Name });
+            ResultRows.Children.Add(line);
+            RowsFrame.Visibility = Visibility.Visible;
         });
         try
         {
             await Task.Run(() => _service.RunAsync(request, progress, lifetime.Token));
             await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
-            if (_rows.Count == 0) Status.Text = T("Нет доступных аккаунтов Codex.", "No eligible Codex accounts.");
-            else if (!Started)
-            {
-                var options = CodexWindowService.Choices(_rows.Select(r => r.Result!))
-                    .Select(x => new Choice(x.Model, $"{x.Model.Name}  ·  {x.Count}/{_rows.Count}")).ToList();
-                Models.ItemsSource = options;
-                Models.SelectedItem = options.FirstOrDefault(x => x.Model.Id == preferred);
-                Status.Text = options.Count == 0 ? T("Модели не найдены.", "No models found.")
-                    : T("Выберите модель. Справа указано число аккаунтов с ней.", "Choose a model. The count shows how many accounts list it.");
-            }
-            else
-            {
-                var sent = _rows.Count(x => x.Result?.Outcome == WindowOutcome.Sent);
-                Status.Text = T($"Отправлено · {sent} из {request!.ProfileIds.Count}", $"Sent · {sent} of {request!.ProfileIds.Count}");
-            }
+            Status.Text = T($"Отправлено · {sent} из {request.ProfileIds.Count}", $"Sent · {sent} of {request.ProfileIds.Count}");
         }
-        catch (OperationCanceledException)
-        {
-            Status.Text = Started ? T("Остановлено. Отправленные запросы учитываются в лимитах.", "Stopped. Requests already sent still count toward usage.")
-                : T("Сканирование остановлено.", "Scan stopped.");
-        }
+        catch (OperationCanceledException) { Status.Text = T("Остановлено. Отправленные запросы учитываются в лимитах.", "Stopped. Requests already sent still count toward usage."); }
         catch (Exception) { Status.Text = T("Не удалось завершить операцию.", "Could not finish the operation."); }
-        finally
-        {
-            _running = null;
-            ProgressBar.Visibility = Visibility.Collapsed;
-            ScanButton.IsEnabled = Models.IsEnabled = !Started;
-            CancelButton.Content = T("Закрыть", "Close");
-            UpdateSelection();
-            if (_closePending) Close();
-        }
+        finally { Busy(false); }
     }
 
-    private void Selection_Changed(object sender, SelectionChangedEventArgs e) => UpdateSelection();
-
-    private void UpdateSelection()
-    {
-        if (_running != null || Started || SelectedModel == null) return;
-        if (_settingsOnly) { SaveButton.IsEnabled = true; return; }
-        _checks.Clear();
-        ResultRows.Children.Clear();
-        foreach (var row in _rows) AddRow(row, true);
-        RefreshCount();
-    }
+    private void Selection_Changed(object sender, SelectionChangedEventArgs e) => RefreshCount();
 
     private void RefreshCount()
     {
-        var ids = _selection.CreateRequest(_rows, SelectedModel)?.ProfileIds;
-        foreach (var (id, box) in _checks) box.IsChecked = ids?.Contains(id) == true;
-        var count = ids?.Count ?? 0;
-        Status.Text = T($"Выбрано аккаунтов · {count} из {_rows.Count}", $"Accounts selected · {count} of {_rows.Count}");
-        ToggleAll.Visibility = Visibility.Visible;
+        if (_running != null || Started) return;
+        if (_settingsOnly)
+        {
+            SaveButton.IsEnabled = Models.SelectedItem is Choice;
+            Status.Text = T("Список обновляется раз в сутки у одного аккаунта.", "Models are refreshed daily from one account.");
+            return;
+        }
+        var count = _checks.Values.Count(box => box.IsChecked == true);
+        Status.Text = SelectedModel == null ? T("Выберите модель.", "Choose a model.")
+            : T($"Выбрано аккаунтов · {count} из {_checks.Count}", $"Accounts selected · {count} of {_checks.Count}");
+        ToggleAll.Visibility = _checks.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         ToggleAll.Content = count == _checks.Count ? T("Снять все", "Clear all") : T("Выбрать все", "Select all");
-        SaveButton.IsEnabled = count > 0;
+        SaveButton.IsEnabled = count > 0 && SelectedModel != null;
     }
 
     private void ToggleAll_Click(object sender, RoutedEventArgs e)
     {
         var select = _checks.Values.Any(box => box.IsChecked != true);
-        foreach (var id in _checks.Keys) _selection.Set(id, select);
-        RefreshCount();
-    }
-
-    private void AddRow(WindowStep step, bool choose)
-    {
-        var row = step.Result!;
-        var line = new DockPanel { MinHeight = 36, LastChildFill = true };
-        var supported = WindowSelection.Supports(step, SelectedModel);
-        var label = choose && row.Outcome == WindowOutcome.Scanned
-            ? supported ? T("Доступна", "Available") : T("Нет модели", "Model unavailable")
-            : ResultText(row);
-        var status = new TextBlock { Text = label, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        status.SetResourceReference(ForegroundProperty, row.Outcome == WindowOutcome.Sent ? "SuccessBrush" :
-            row.Outcome == WindowOutcome.Scanned && (!choose || supported) ? "SecondaryTextBrush" : "WarningBrush");
-        DockPanel.SetDock(status, Dock.Right);
-        line.Children.Add(status);
-        var name = new TextBlock { Text = row.Name, TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center, ToolTip = row.Name };
-        if (choose)
+        foreach (var (id, box) in _checks)
         {
-            var box = new CheckBox { Content = name, IsEnabled = supported, Margin = new Thickness(0) };
-            AutomationProperties.SetName(box, row.Name);
-            if (supported)
-            {
-                _checks.Add(step.Id, box);
-                box.Click += (_, _) => { _selection.Set(step.Id, box.IsChecked == true); RefreshCount(); };
-            }
-            line.Children.Add(box);
+            box.IsChecked = select;
+            _selection.Set(id, select);
         }
-        else line.Children.Add(name);
-        ResultRows.Children.Add(line);
-        RowsFrame.Visibility = Visibility.Visible;
+        RefreshCount();
     }
 
     private static string ResultText(WindowResult row)
     {
         return row.Outcome switch
         {
-            WindowOutcome.Scanned => T($"Моделей · {row.Models!.Count}", $"Models · {row.Models!.Count}"),
             WindowOutcome.Sent when row.SameWindow && row.ResetAt is { } same && same > DateTimeOffset.Now =>
                 T($"Отправлено · тот же сброс в {same.LocalDateTime:HH:mm}", $"Sent · same reset at {same.LocalDateTime:HH:mm}"),
             WindowOutcome.Sent => row.ResetAt is { } time && time > DateTimeOffset.Now
@@ -204,15 +235,15 @@ public partial class WindowBatchDialog : Window
 
     private async void Confirm_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedModel is not { } model || _running != null || Started) return;
+        if (Models.SelectedItem is not Choice choice || _running != null || Started) return;
         if (!_settingsOnly)
         {
-            if (_selection.CreateRequest(_rows, model) is { } request) await RunAsync(request);
+            if (_selection.CreateRequest(_checks.Keys, choice.Model) is { } request) await SendAsync(request);
             return;
         }
         try
         {
-            _service.Save(model);
+            _service.Save(choice.Model);
             DialogResult = true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -229,33 +260,43 @@ public partial class MainWindow
 
     private void RefreshWindowModel()
     {
-        SavedWindowModel.Text = _windows.Selected?.Name ?? T("Авто · GPT-6 Luna, если доступна", "Auto · GPT-6 Luna when available");
+        var catalog = _windows.Catalog.Current;
+        var auto = catalog?.Models.FirstOrDefault(m => m.Id == catalog.RecommendedId);
+        SavedWindowModel.Text = _windows.Selected?.Name ?? (T("Авто", "Auto") + (auto == null ? "" : " · " + auto.Name));
         StartWindowsButton.ToolTip = Get("WindowHelp");
     }
 
     private void WindowModels_Click(object sender, RoutedEventArgs e) => OpenWindowBatch(true);
 
-    private async void StartWindows_Click(object sender, RoutedEventArgs e)
+    private async void StartWindows_Click(object sender, RoutedEventArgs e) => await StartWindowsAsync(null);
+
+    private async void StartOneWindow_Click(object sender, RoutedEventArgs e)
+    {
+        if (ContextRow(sender) is { IsCodex: true, IsPaused: false } row)
+            await StartWindowsAsync(row.Profile.Id);
+    }
+
+    private async Task StartWindowsAsync(Guid? only)
     {
         if (_viewModel.IsBusy || _addingAccount || _switchingTargetName != null)
         {
             _viewModel.StatusMessage = T("Дождитесь завершения текущей операции.", "Wait for the current operation to finish.");
             return;
         }
-        if (OpenWindowBatch(false) && !_quitting)
+        if (OpenWindowBatch(false, only) && !_quitting)
         {
             try { await _viewModel.ProviderAccounts.ReloadProfilesAsync(false); }
             catch (Exception) { _viewModel.StatusMessage = T("Обновите лимиты вручную.", "Refresh usage to update the cards."); }
         }
     }
 
-    private bool OpenWindowBatch(bool settingsOnly)
+    private bool OpenWindowBatch(bool settingsOnly, Guid? only = null)
     {
         if (_windowBatchOpen) return false;
         _windowBatchOpen = true;
         try
         {
-            var dialog = new WindowBatchDialog(_windows, settingsOnly) { Owner = this };
+            var dialog = new WindowBatchDialog(_windows, settingsOnly, only) { Owner = this };
             dialog.ShowDialog();
             RefreshWindowModel();
             return dialog.Started;

@@ -186,6 +186,9 @@
                             <Button.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem Header="{DynamicResource RefreshUsage}" Click="RefreshOne_Click"/>
+                                    <MenuItem Header="{DynamicResource StartOneWindow}" Click="StartOneWindow_Click"
+                                              IsEnabled="{Binding IsPaused, Converter={StaticResource InverseBoolean}}"
+                                              Visibility="{Binding IsCodex, Converter={StaticResource BoolToVisibility}}"/>
                                     <MenuItem Header="{Binding OpenSeparateText}" Click="OpenSeparateCodex_Click" Visibility="{Binding IsCodex, Converter={StaticResource BoolToVisibility}}"/>
                                     <Separator/>
                                     <MenuItem Header="{DynamicResource Rename}" Click="Rename_Click"/>

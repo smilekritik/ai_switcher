@@ -29,10 +29,8 @@ public class CodexWindowTests
         var b = Profile("Same name");
         var c = Profile("New");
         var luna = new WindowModel("gpt-6-luna", "Luna");
-        WindowStep Row(AccountProfile p) => new(1, 2, p.Id, p.DisplayName,
-            new(p.DisplayName, WindowOutcome.Scanned, [luna]));
         var selection = new WindowSelection();
-        var rows = new[] { Row(a), Row(b) };
+        var rows = new[] { a.Id, b.Id };
         selection.Set(a.Id, false);
         var request = Assert.IsType<WindowRequest>(selection.CreateRequest(rows, luna));
         selection.Set(a.Id, true);
@@ -43,25 +41,89 @@ public class CodexWindowTests
     }
 
     [Fact]
-    public void ChangingModelKeepsExclusionsAndRequiresAtLeastOneSupportedAccount()
+    public void ChangingModelKeepsExclusionsAndRequiresAtLeastOneAccount()
     {
         var luna = new WindowModel("gpt-6-luna", "Luna");
         var astra = new WindowModel("gpt-6-astra", "Astra");
-        var a = new WindowStep(1, 3, Guid.NewGuid(), "A", new("A", WindowOutcome.Scanned, [luna, astra]));
-        var b = new WindowStep(2, 3, Guid.NewGuid(), "B", new("B", WindowOutcome.Scanned, [astra]));
-        var c = new WindowStep(3, 3, Guid.NewGuid(), "C", new("C", WindowOutcome.Login));
-        var rows = new[] { a, b, c };
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var rows = new[] { a, b };
         var selection = new WindowSelection();
         Assert.Null(selection.CreateRequest(rows, null));
         Assert.Equal(2, selection.CreateRequest(rows, astra)!.ProfileIds.Count);
-        Assert.Equal(a.Id, Assert.Single(selection.CreateRequest(rows, luna)!.ProfileIds));
-        selection.Set(a.Id, false);
-        Assert.Equal(b.Id, Assert.Single(selection.CreateRequest(rows, astra)!.ProfileIds));
-        Assert.Null(selection.CreateRequest(rows, luna));
-        selection.Set(b.Id, false);
+        selection.Set(a, false);
+        Assert.Equal(b, Assert.Single(selection.CreateRequest(rows, luna)!.ProfileIds));
+        Assert.Equal(b, Assert.Single(selection.CreateRequest(rows, astra)!.ProfileIds));
+        selection.Set(b, false);
         Assert.Null(selection.CreateRequest(rows, astra));
-        selection.Set(a.Id, true);
-        Assert.Equal(a.Id, Assert.Single(selection.CreateRequest(rows, luna)!.ProfileIds));
+        selection.Set(a, true);
+        Assert.Equal(a, Assert.Single(selection.CreateRequest(rows, luna)!.ProfileIds));
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        internal DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task CachedModelsSurviveRestartAndRefreshOnceAfter24HoursOrRejection()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var clock = new Clock();
+            var calls = 0;
+            async Task<IReadOnlyList<WindowModel>> Fetch(CancellationToken ct)
+            {
+                Interlocked.Increment(ref calls);
+                await Task.Yield();
+                return [new("gpt-5.6-luna", "Luna"), new("gpt-6-luna", "Luna 6")];
+            }
+            var cache = new WindowModelCatalog(dir.FullName, clock);
+            var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => cache.GetAsync(Fetch, default)));
+            Assert.Equal(1, calls);
+            Assert.All(results, result => Assert.Equal("gpt-6-luna", result.RecommendedId));
+            var reopened = new WindowModelCatalog(dir.FullName, clock);
+            reopened.Load();
+            clock.Now += TimeSpan.FromMinutes(1439);
+            Assert.Equal("gpt-6-luna", (await reopened.GetAsync(Fetch, default)).RecommendedId);
+            Assert.Equal(1, calls);
+            clock.Now += TimeSpan.FromMinutes(1);
+            var stale = await reopened.GetAsync(Fetch, default);
+            Assert.Equal(2, calls);
+            await reopened.GetAsync(Fetch, default, stale);
+            await reopened.GetAsync(Fetch, default, stale);
+            Assert.Equal(3, calls);
+            clock.Now += TimeSpan.FromDays(1);
+            await Assert.ThrowsAsync<IOException>(() => reopened.GetAsync(_ => throw new IOException(), default));
+            Assert.Equal("gpt-6-luna", reopened.Current!.RecommendedId);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void PreferCheaperModelThenOlderVersionAndNeverGuessUnknownRates()
+    {
+        WindowModel M(string id) => new(id, id);
+        Assert.Equal("gpt-6-luna", ModelCatalog.Recommend([M("gpt-5.6-luna"), M("gpt-6-luna")])?.Id);
+        Assert.Equal("gpt-5.6-luna", ModelCatalog.Recommend([M("gpt-6-astra"), M("gpt-5.6-luna")])?.Id);
+        Assert.Equal("gpt-6-sol", ModelCatalog.Recommend([M("gpt-6.2-sol"), M("gpt-6-sol")])?.Id);
+        Assert.Null(ModelCatalog.Recommend([M("unknown")]));
+    }
+
+    [Fact]
+    public async Task RejectionDoesNotSendAgainOrFetchTheCatalogDuringTheTurn()
+    {
+        var reader = new StringReader("""
+            {"id":1,"result":{"model":"luna","modelProvider":"openai","thread":{"id":"a"}}}
+            {"id":2,"error":{"message":"This model is not supported on your account."}}
+            """);
+        var writer = new StringWriter();
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            new CodexWindowProtocol(reader, writer, "empty").SendOneAsync("luna", default));
+        Assert.Equal(2, writer.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.DoesNotContain("model/list", writer.ToString());
     }
 
     [Fact]
@@ -75,9 +137,6 @@ public class CodexWindowTests
         var models = await new CodexWindowProtocol(reader, writer, "empty").ModelsAsync(default);
         Assert.Equal(["m1", "m3"], models.Select(x => x.Id));
         Assert.DoesNotContain("turn/start", writer.ToString());
-        var choices = CodexWindowService.Choices([new("A", WindowOutcome.Scanned, models),
-            new("B", WindowOutcome.Scanned, [models[0]]), new("C", WindowOutcome.Login)]);
-        Assert.Equal([2, 1], choices.Select(x => x.Count));
     }
 
     [Fact]
@@ -153,6 +212,8 @@ public class CodexWindowTests
             next.Load();
             Assert.Equal(first.Selected, next.Selected);
             Assert.Single(temp.GetFiles());
+            next.Save(null);
+            Assert.Empty(temp.GetFiles());
         }
         finally { temp.Delete(true); }
     }

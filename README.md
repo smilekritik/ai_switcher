@@ -59,13 +59,15 @@ Right-click the tray icon to check quotas or switch accounts. A check mark ident
 
 ### Start five-hour windows in Codex
 
-1. On the **Codex** page, select **Start 5h windows**. Agent Switcher checks which models each enabled account can use. Scanning sends no prompts.
-2. Choose a model. The number beside it shows how many accounts list it. Uncheck any accounts you want to skip, or use **Clear all** and pick individual accounts.
+1. On the **Codex** page, select **Start 5h windows**. For a single account, use **⋮ → Start 5h window** on its card.
+2. Choose a model. Uncheck any accounts you want to skip, or use **Clear all** and pick individual accounts.
 3. Select **Send “1”** to send one message per selected account in a temporary Codex chat. Your active account stays selected. Each message uses quota. **Stop** cancels the remaining work.
 
 The results show each account's reset time when available. An active window may keep its original reset time. A completed message alone does not confirm a new window. Agent Switcher skips paused profiles, duplicate sessions, accounts with exhausted quota and accounts without the chosen model.
 
-This feature requires Codex Desktop or a compatible Codex CLI installed via npm on Windows. Set a default under **Settings → General → Start 5-hour windows → Choose model**. You can override it for one run.
+Agent Switcher saves a shared model list from one enabled account for 24 hours, including across restarts. Other accounts may have different access. A model rejection triggers one list refresh after the batch. It never resends your message or switches models automatically.
+
+This feature requires Codex Desktop or a compatible Codex CLI installed via npm on Windows. Under **Settings → General → Start 5-hour windows → Choose model**, select a fixed model or **Auto**. Auto prefers the lowest known standard [credit rate](https://help.openai.com/en/articles/12642688) and the older model in a tie. The ranking ships with the app. You can override it for one run.
 
 ## Notifications
 
