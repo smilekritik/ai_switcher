@@ -150,9 +150,11 @@ internal sealed class CodexWindowProtocol(TextReader reader, TextWriter writer, 
         return thread.GetProperty("thread").GetProperty("id").GetString() ?? throw new InvalidDataException();
     }
 
-    internal async Task SendOneAsync(string model, CancellationToken token)
+    internal async Task SendOneAsync(string model, CancellationToken token, Func<Task<bool>>? beforeSend = null)
     {
         var threadId = await StartThreadAsync(model, token);
+        token.ThrowIfCancellationRequested();
+        if (beforeSend != null && !await beforeSend()) throw new WindowSkippedException();
         var result = await CallAsync("turn/start", new
         {
             threadId, model, input = new[] { new { type = "text", text = "1", text_elements = Array.Empty<object>() } }

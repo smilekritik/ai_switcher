@@ -258,6 +258,33 @@ public partial class MainWindow
     private readonly CodexWindowService _windows;
     private bool _windowBatchOpen;
 
+    private void AutoWindowAccount_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem item && ContextRow(item) is { IsCodex: true } row)
+            SetWindowAutomation(row.Profile.Id, item.IsChecked);
+    }
+
+    private void AutoWindowToggle_Click(object sender, RoutedEventArgs e) =>
+        SetWindowAutomation(null, AutoWindowToggle.IsChecked == true);
+
+    private void SetWindowAutomation(Guid? id, bool enabled)
+    {
+        try
+        {
+            if (id is { } profileId) _windows.Automation.SetIncluded(profileId, enabled);
+            else _windows.Automation.SetEnabled(enabled);
+            _viewModel.StatusMessage = !_windows.Automation.Enabled
+                ? T("Автозапуск выключен в общих настройках.", "Auto-start is off in General settings.")
+                : enabled ? T("Автозапуск включён.", "Auto-start enabled.")
+                          : T("Аккаунт исключён из автозапуска.", "Account excluded from auto-start.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AutoWindowToggle.IsChecked = _windows.Automation.Enabled;
+            _viewModel.StatusMessage = T("Не удалось сохранить настройку автозапуска.", "Could not save auto-start settings.");
+        }
+    }
+
     private void RefreshWindowModel()
     {
         var catalog = _windows.Catalog.Current;

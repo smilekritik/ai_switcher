@@ -11,6 +11,10 @@ public static class L10n
         {
             ["StartWindows"] = ("Запустить 5 ч", "Start 5h windows"),
             ["StartOneWindow"] = ("Запустить окно на 5 ч", "Start 5h window"),
+            ["AutoWindowAccount"] = ("Кулдаун 5 ч после сброса", "5h cooldown after reset"),
+            ["AutoWindowGlobal"] = ("Запускать 5-часовой кулдаун после сброса", "Start the 5h cooldown after a reset"),
+            ["AutoWindowHint"] = ("После планового или подарочного сброса приложение отправит «1» выбранной модели Codex, чтобы запустить отсчёт до следующего сброса. Запрос расходует часть лимита. Исключить аккаунт можно в меню ⋮.",
+                "After a scheduled or free reset, the app sends “1” to the selected Codex model to start the countdown to the next reset. This uses quota. Use ⋮ to exclude an account."),
             ["WindowSettings"] = ("Запуск 5-часовых окон", "Start 5-hour windows"),
             ["WindowHelp"] = ("Выберите модель и аккаунты. Каждый отмеченный аккаунт отправит «1» во временный чат Codex. Запрос расходует лимиты. Активный аккаунт не изменится.", "Choose a model and accounts. Each selected account sends “1” in a temporary Codex chat. This uses quota and keeps your current account active."),
             ["WindowDefault"] = ("Модель по умолчанию для «Запустить 5 ч». Перед отправкой можно выбрать другую модель и снять галочки с аккаунтов.", "Default model for Start 5h windows. You can change it and uncheck accounts before sending."),

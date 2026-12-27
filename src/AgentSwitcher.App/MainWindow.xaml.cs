@@ -25,12 +25,9 @@ public partial class MainWindow : Window
     private bool _isTrayRefreshing;
     private readonly System.Windows.Threading.DispatcherTimer _windowSizeSaveTimer;
     private readonly CancellationTokenSource _updateLifetime = new();
-    private AvailableUpdate? _availableUpdate;
-    private readonly GitHubUpdates _updates;
-    private UpdateDialog? _updateDialog;
 
     public MainWindow(MainWindowViewModel viewModel, INotificationMonitor notificationMonitor, TelegramBot telegramBot,
-        GitHubUpdates updates, CodexWindowService windows)
+        CodexWindowService windows)
     {
         InitializeComponent();
         WindowTheme.Attach(this);
@@ -107,83 +104,23 @@ public partial class MainWindow : Window
         Closed += (_, _) => _telegramBot.GuestsChanged -= OnTelegramGuestsChanged;
         Closed += (_, _) => _telegramBot.CommandStateChanged -= OnTelegramCommandStateChanged;
         // The window can start hidden and never raise Loaded. The constructor runs once per GUI instance.
-        _updates = updates;
         _windows = windows;
         _windows.Load();
+        AutoWindowToggle.IsChecked = _windows.Automation.Enabled;
+        Title = $"Agent Switcher · Private {GitHubUpdates.Display(GitHubUpdates.Installed)}";
+        _trayIcon.Text = Title;
+        _ = _windows.MonitorResetsAsync(_updateLifetime.Token);
         _ = _windows.MaintainCatalogAsync(_updateLifetime.Token);
-        RefreshUpdateActions();
-        _ = updates.MonitorAsync(ShowAvailableUpdate, _updateLifetime.Token,
-            checkOnStart: System.Windows.Application.Current is not App { CheckOnLaunch: true });
-    }
-
-    private void ShowAvailableUpdate(AvailableUpdate update)
-    {
-        _availableUpdate = update;
-        var version = GitHubUpdates.Display(update.Version);
-        RefreshUpdateActions();
-        if (!IsVisible && _updateDialog is null)
-            _trayIcon.ShowBalloonTip(6000, "Agent Switcher", L10n.Format("UpdateNotice", version), Forms.ToolTipIcon.Info);
-    }
-
-    private void CheckForUpdates_Click(object sender, RoutedEventArgs e) => CheckForUpdates();
-
-    private void RefreshUpdateActions()
-    {
         RefreshWindowModel();
-        var title = _availableUpdate is { } update
-            ? L10n.Format("UpdateToVersion", GitHubUpdates.Display(update.Version))
-            : L10n.Get("CheckForUpdates");
-        UpdateLabel.Text = title;
-        UpdateButton.SetResourceReference(ForegroundProperty, _availableUpdate is null ? "TextBrush" : "SuccessBrush");
-        if (System.Windows.Application.Current is not App app || !UpdateInstaller.IsStandalone) return;
-        try
+        if (System.Windows.Application.Current is App app)
         {
-            var list = new System.Windows.Shell.JumpList();
-            list.JumpItems.Add(new System.Windows.Shell.JumpTask
-            {
-                Title = title,
-                Description = $"Agent Switcher {GitHubUpdates.Display(GitHubUpdates.Installed)}",
-                ApplicationPath = Environment.ProcessPath!,
-                WorkingDirectory = AppContext.BaseDirectory,
-                Arguments = App.CheckUpdatesFlag,
-                IconResourcePath = Environment.ProcessPath!,
-                IconResourceIndex = 0
-            });
-            System.Windows.Shell.JumpList.SetJumpList(app, list);
-        }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or NotSupportedException)
-        {
-            System.Diagnostics.Debug.WriteLine(ex);
+            try { System.Windows.Shell.JumpList.SetJumpList(app, new System.Windows.Shell.JumpList()); }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or NotSupportedException)
+            { System.Diagnostics.Debug.WriteLine(ex); }
         }
     }
 
-    internal void CheckForUpdates()
-    {
-        if (_quitting || _closePending) return;
-        if (_updateDialog is not null) { _updateDialog.Activate(); return; }
-        if (OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible) is { } child) { child.Activate(); return; }
-        _updateDialog = new UpdateDialog(_updates, () => _viewModel.IsBusy || _switchingTargetName != null || _addingAccount);
-        if (IsVisible && WindowState != WindowState.Minimized)
-        {
-            _updateDialog.Owner = this;
-            _updateDialog.ShowInTaskbar = false;
-            _updateDialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        }
-        try
-        {
-            if (_updateDialog.ShowDialog() == true) Quit();
-            else if (_updateDialog.Latest is { } release)
-            {
-                if (release.Version > GitHubUpdates.Installed) ShowAvailableUpdate(release);
-                else if (_availableUpdate is not null)
-                {
-                    _availableUpdate = null;
-                    RefreshUpdateActions();
-                }
-            }
-        }
-        finally { _updateDialog = null; }
-    }
+    internal void CheckForUpdates() => RestoreFromTray();
 
     // Tray pop-ups for limit resets. Raised from the refresh thread, so marshal to the UI.
     private void OnLocalNotifications(IReadOnlyList<NotificationEvent> events)
@@ -1642,7 +1579,19 @@ public partial class MainWindow : Window
         if (sender is Button button && button.ContextMenu is not null)
         {
             button.ContextMenu.PlacementTarget = button;
-            foreach (var item in button.ContextMenu.Items.OfType<MenuItem>()) item.DataContext = button.DataContext;
+            foreach (var item in button.ContextMenu.Items.OfType<MenuItem>())
+            {
+                item.DataContext = button.DataContext;
+                if (item.Tag is "AutoWindow" &&
+                    button.DataContext is AccountRowViewModel row)
+                {
+                    item.IsEnabled = _windows.Automation.Enabled;
+                    item.IsChecked = item.IsEnabled && _windows.Automation.Included(row.Profile.Id);
+                    ToolTipService.SetShowOnDisabled(item, true);
+                    item.ToolTip = _windows.Automation.Enabled ? L10n.Get("AutoWindowHint") :
+                        L10n.T("Автозапуск выключен в общих настройках.", "Auto-start is off in General settings.");
+                }
+            }
             button.ContextMenu.IsOpen = true;
         }
     }
@@ -1735,7 +1684,7 @@ public partial class MainWindow : Window
         if (_settingsLoaded && sender is ComboBox { SelectedItem: string language } && language != _viewModel.GeneralSettings.SelectedLanguage)
         {
             await _viewModel.SetLanguageAsync(language);
-            RefreshUpdateActions();
+            RefreshWindowModel();
             RefreshTelegramCommandState();
         }
     }

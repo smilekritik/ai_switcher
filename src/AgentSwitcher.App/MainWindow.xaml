@@ -189,6 +189,9 @@
                                     <MenuItem Header="{DynamicResource StartOneWindow}" Click="StartOneWindow_Click"
                                               IsEnabled="{Binding IsPaused, Converter={StaticResource InverseBoolean}}"
                                               Visibility="{Binding IsCodex, Converter={StaticResource BoolToVisibility}}"/>
+                                    <MenuItem Header="{DynamicResource AutoWindowAccount}" Tag="AutoWindow" IsCheckable="True"
+                                              Click="AutoWindowAccount_Click"
+                                              Visibility="{Binding IsCodex, Converter={StaticResource BoolToVisibility}}"/>
                                     <MenuItem Header="{Binding OpenSeparateText}" Click="OpenSeparateCodex_Click" Visibility="{Binding IsCodex, Converter={StaticResource BoolToVisibility}}"/>
                                     <Separator/>
                                     <MenuItem Header="{DynamicResource Rename}" Click="Rename_Click"/>
@@ -306,16 +309,6 @@
                                 <TextBlock Text="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/>
                             </Grid>
                             <TextBlock Text="{Binding GeneralSettings.AboutText}"/>
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="UpdateButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left"
-                            Margin="0,4,0,0" Click="CheckForUpdates_Click" AutomationProperties.Name="{Binding Text, ElementName=UpdateLabel}">
-                        <StackPanel Orientation="Horizontal">
-                            <Grid Width="18" Height="18" Margin="0,0,10,0">
-                                <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </Grid>
-                            <TextBlock x:Name="UpdateLabel" Text="{DynamicResource CheckForUpdates}"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -1032,6 +1025,11 @@
                                 <Button DockPanel.Dock="Right" Content="{DynamicResource WindowModels}" Style="{StaticResource SecondaryButton}" Click="WindowModels_Click"/>
                                 <TextBlock x:Name="SavedWindowModel" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,10,0" TextTrimming="CharacterEllipsis"/>
                             </DockPanel>
+                            <CheckBox x:Name="AutoWindowToggle" Style="{StaticResource SettingsToggle}" Margin="0,12,0,0"
+                                      Click="AutoWindowToggle_Click" AutomationProperties.Name="{DynamicResource AutoWindowGlobal}">
+                                <TextBlock Text="{DynamicResource AutoWindowGlobal}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            </CheckBox>
+                            <TextBlock Text="{DynamicResource AutoWindowHint}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                             <TextBlock Text="Codex Home" Style="{StaticResource FieldLabel}" Margin="0,16,0,6"/>
                             <TextBox Text="{Binding CodexHome, Mode=OneWay}" IsReadOnly="True" AutomationProperties.Name="Codex Home"/>
                             <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding LaunchAfterSwitch}" Click="SettingChanged_Click" Margin="0,14,0,0" AutomationProperties.Name="{Binding LaunchAfterText}"><TextBlock Text="{Binding LaunchAfterText}" FontWeight="SemiBold"/></CheckBox>

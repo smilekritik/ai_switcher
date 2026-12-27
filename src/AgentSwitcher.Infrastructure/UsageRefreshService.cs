@@ -24,6 +24,7 @@ public sealed class UsageRefreshService(
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, int> _authFailStreak = new();
     private const int ReauthFailureThreshold = 2;
     public event Action? Refreshed;
+    public event Action<UsageRefreshResult, IReadOnlyList<NotificationEvent>>? AccountRefreshed;
 
     public async Task<IReadOnlyList<UsageRefreshResult>> RefreshAllAsync(bool includePaused = true, CancellationToken cancellationToken = default)
     {
@@ -298,6 +299,7 @@ public sealed class UsageRefreshService(
             var updatedProfile = await repository.GetProfileAsync(profile.Id, cancellationToken) ?? profile;
             var result = new UsageRefreshResult(updatedProfile, previous, snapshot, previousStatus, updatedProfile.Status, previousResetCredits);
             var events = notificationDetector.Detect(result);
+            AccountRefreshed?.Invoke(result, events);
             foreach (var evt in events)
             {
                 // Free resets go to the activity log too, so they can be looked up later.

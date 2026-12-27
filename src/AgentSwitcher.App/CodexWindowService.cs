@@ -7,7 +7,8 @@ using AgentSwitcher.Infrastructure;
 namespace AgentSwitcher.App;
 
 internal sealed record WindowModel(string Id, string Name);
-internal enum WindowOutcome { Sent, Unavailable, Login, Exhausted, Duplicate, Timeout, Failed, MissingCli }
+internal enum WindowOutcome { Sent, Unavailable, Login, Exhausted, Duplicate, Timeout, Failed, MissingCli, Skipped }
+internal sealed class WindowSkippedException : Exception;
 internal sealed record WindowResult(string Name, WindowOutcome Outcome, DateTimeOffset? ResetAt = null, DateTimeOffset? PreviousReset = null)
 {
     public bool SameWindow => PreviousReset is { } before && ResetAt is { } after &&
@@ -36,18 +37,20 @@ internal sealed class WindowSelection
     }
 }
 
-public sealed class CodexWindowService(AppPaths paths, IProfileRepository repository, ICredentialVault vault,
+public sealed partial class CodexWindowService(AppPaths paths, IProfileRepository repository, ICredentialVault vault,
     ILiveAuthStore live, IAuthSessionInspector inspector, IUsageRefreshService usage)
 {
     private readonly string _settings = Path.Combine(paths.Root, "codex-window-model.json");
     internal WindowModelCatalog Catalog { get; } = new(paths.Root, TimeProvider.System);
-    private int _running;
+    private readonly SemaphoreSlim _running = new(1, 1);
+    internal WindowAutomation Automation { get; } = new(paths.Root, TimeProvider.System);
 
     internal WindowModel? Selected { get; private set; }
 
     internal void Load()
     {
         Catalog.Load();
+        Automation.Load();
         try
         {
             if (File.Exists(_settings) && JsonSerializer.Deserialize<WindowModel>(File.ReadAllText(_settings)) is { } model &&
@@ -115,7 +118,7 @@ public sealed class CodexWindowService(AppPaths paths, IProfileRepository reposi
     internal async Task RunAsync(WindowRequest request, IProgress<WindowStep> progress,
         CancellationToken token)
     {
-        if (Interlocked.Exchange(ref _running, 1) != 0) throw new InvalidOperationException();
+        await _running.WaitAsync(token);
         try
         {
             var model = request.Model;
@@ -154,7 +157,7 @@ public sealed class CodexWindowService(AppPaths paths, IProfileRepository reposi
                 catch (Exception) { /* Keep the original account results. */ }
             }
         }
-        finally { Volatile.Write(ref _running, 0); }
+        finally { _running.Release(); }
     }
 
     private async Task<bool> LoginAsync(CodexWindowProtocol client, AccountProfile profile, HashSet<string>? seen, CancellationToken token)
@@ -175,20 +178,34 @@ public sealed class CodexWindowService(AppPaths paths, IProfileRepository reposi
         finally { CryptographicOperations.ZeroMemory(session.AuthBytes); }
     }
 
-    private async Task<WindowResult> ProcessAsync(AccountProfile profile, WindowModel model, HashSet<string> seen, CancellationToken token)
+    private async Task<WindowResult> ProcessAsync(AccountProfile profile, WindowModel model, HashSet<string> seen,
+        CancellationToken token, WindowReset? resetEvent = null)
     {
         var refreshed = await usage.RefreshOneAsync(profile.Id, token);
         if (refreshed?.Current is not { Success: true } current)
             return new(profile.DisplayName, refreshed?.CurrentStatus == AccountStatus.ReauthRequired ? WindowOutcome.Login : WindowOutcome.Failed);
         if (AccountStatusMapper.IsQuotaExhausted(AccountProvider.Codex, current))
             return new(profile.DisplayName, WindowOutcome.Exhausted);
+        if (resetEvent != null && !Automation.CanSend(resetEvent, refreshed.Profile, current))
+            return new(profile.DisplayName, WindowOutcome.Skipped);
         var previousReset = current.Windows.FirstOrDefault(q => q.WindowSeconds == 18000)?.ResetAt;
 
         await using (var server = new CodexWindowClient())
         {
             if (!await LoginAsync(server.Protocol, profile, seen, token))
                 return new(profile.DisplayName, WindowOutcome.Duplicate);
-            await server.Protocol.SendOneAsync(model.Id, token);
+            await server.Protocol.SendOneAsync(model.Id, token, async () =>
+            {
+                if (resetEvent == null)
+                {
+                    Automation.ManualSend(profile.Id);
+                    return true;
+                }
+                if (!(await repository.GetSettingsAsync(token)).TrackCodex ||
+                    await repository.GetProfileAsync(profile.Id, token) is not { } latest ||
+                    latest.Fingerprint != refreshed.Profile.Fingerprint) return false;
+                return Automation.Reserve(resetEvent, latest, current);
+            });
         }
 
         DateTimeOffset? reset = null;
