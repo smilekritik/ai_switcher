@@ -7,6 +7,30 @@ namespace AgentSwitcher.Tests;
 
 public sealed class UsageProviderTests
 {
+    [Theory]
+    [InlineData("plus", "2000-01-01", "2000-01-01", null)]
+    [InlineData("plus", "2000-01-01", "2099-04-01", "2099-04-01")]
+    [InlineData("team", "2099-05-01", "2099-04-01", "2099-05-01")]
+    [InlineData("free", "2099-05-01", "2099-04-01", null)]
+    public async Task SubscriptionReportsOnlyCurrentDates(string plan, string reported, string session, string? expected)
+    {
+        static string Token(string date) => "test." + Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            $$"""{"chatgpt_subscription_active_until":"{{date}}T12:00:00Z"}""")) + ".test";
+        var auth = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            account_id = "demo", id_token = Token("2000-01-01"), access_token = Token(session)
+        });
+        var response = $$"""
+            {"plan_type":"{{plan}}","subscription_active_until":"{{reported}}T12:00:00Z",
+            "rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":18000} } }
+            """;
+        using var client = new HttpClient(new StubHandler(response));
+        var result = await new CodexUsageProvider(client, new JsonAuthSessionInspector()).FetchAsync(Guid.NewGuid(), auth);
+        Assert.True(result.Success);
+        Assert.Equal(plan, result.PlanType);
+        Assert.Equal(expected, result.SubscriptionUntil?.UtcDateTime.ToString("yyyy-MM-dd"));
+    }
+
     [Fact]
     public async Task ParsesPrimaryAndSecondaryWindows()
     {

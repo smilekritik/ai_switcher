@@ -32,10 +32,14 @@ public sealed class JsonAuthSessionInspector : IAuthSessionInspector
             userFingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(accountId + "|" + userId))).ToLowerInvariant();
             userKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("user|" + userId)))[..16].ToLowerInvariant();
         }
-        var subscription = ReadClaim(idToken, "chatgpt_subscription_active_until")
-            ?? ReadClaim(accessToken, "chatgpt_subscription_active_until");
-        DateTimeOffset? until = DateTimeOffset.TryParse(subscription, System.Globalization.CultureInfo.InvariantCulture,
-            System.Globalization.DateTimeStyles.AssumeUniversal, out var end) ? end : null;
+        var today = DateTime.Today;
+        DateTimeOffset? SubscriptionDate(string? token) =>
+            DateTimeOffset.TryParse(ReadClaim(token, "chatgpt_subscription_active_until"),
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal,
+                out var end) && end.LocalDateTime.Date >= today ? end : null;
+
+        // The ID token may still describe the previous billing period after a renewal.
+        var until = SubscriptionDate(idToken) ?? SubscriptionDate(accessToken);
         return new SessionDescriptor(fingerprint, accountId, email, authBytes.ToArray(), userFingerprint, userKey, until);
     }
 

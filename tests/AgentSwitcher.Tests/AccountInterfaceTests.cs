@@ -59,7 +59,29 @@ public sealed class AccountInterfaceTests
         Assert.Equal("Subscription · 4 days left", row.SubscriptionRemaining);
         Assert.Equal("↻ Resets 2", row.ResetCreditsText);
         Assert.Equal("Subscription date unknown", Row("B", 90, 90).SubscriptionRemaining);
-        Assert.Equal("Subscription expired", Row("C", 90, 90, note: "subscription_until=2000-01-01").SubscriptionRemaining);
+        Assert.Equal("Subscription date unknown", Row("C", 90, 90, note: "subscription_date=2000-01-01").SubscriptionRemaining);
+        Assert.Equal("Subscription · 4 days left", Row("D", 90, 90,
+            note: $"subscription_date=2000-01-01;subscription_until={DateTime.Today.AddDays(4):yyyy-MM-dd}T12:00:00").SubscriptionRemaining);
+    }
+
+    [Fact]
+    public void StaleAutomaticDateDoesNotMarkPaidAccountExpired()
+    {
+        var row = Row("Plus", 0, 84, note: "subscription_until=2000-01-01T11:48:33Z");
+        Assert.True(row.IsPaidPlan);
+        Assert.Equal("Subscription date unknown", row.SubscriptionRemaining);
+        Assert.False(row.HasSubscriptionDate);
+        Assert.Empty(row.DurationText);
+        Assert.Equal(SubscriptionTone.Neutral, row.DurationTone);
+
+        var usage = new UsageSnapshot(row.Profile.Id, [], DateTimeOffset.UtcNow, true, "ok", "plus",
+            SubscriptionUntil: DateTimeOffset.Now.AddDays(-2));
+        var localized = new AccountRowViewModel(row.Profile, usage, english: false);
+        Assert.Equal("Срок подписки неизвестен", localized.SubscriptionLabel);
+        var renewed = new AccountRowViewModel(row.Profile, usage with { SubscriptionUntil = DateTimeOffset.Now.AddDays(15) }, english: true);
+        Assert.Equal("15 days left", renewed.DurationText);
+        var free = new AccountRowViewModel(row.Profile, usage with { PlanType = "free" }, english: true);
+        Assert.Equal("Free plan", free.SubscriptionLabel);
     }
 
     [Theory]

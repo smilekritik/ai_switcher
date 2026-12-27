@@ -1202,8 +1202,18 @@ public sealed partial class AccountRowViewModel(
     public string SubscriptionBorderColor => PlanPresentation.BadgeBorderHex;
     public string SubscriptionWeight => PlanPresentation.IsPaid ? "SemiBold" : "Normal";
 
-    public DateOnly? SubscriptionEnd { get; } = ReadEndDate(profile, usage);
+    private readonly DateOnly? _manualEnd = DateOnly.TryParseExact(Metadata(profile.Note, "subscription_date"),
+        "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var manual) ? manual : null;
+    private readonly DateOnly? _reportedEnd = ReadReportedEnd(profile, usage);
     private DateOnly _subscriptionToday = DateOnly.FromDateTime(DateTime.Today);
+    public DateOnly? SubscriptionEnd
+    {
+        get
+        {
+            if (_manualEnd is { } manual && (manual >= _subscriptionToday || !IsPaidPlan)) return manual;
+            return _reportedEnd >= _subscriptionToday ? _reportedEnd : null;
+        }
+    }
     private int? DaysLeft => SubscriptionEnd?.DayNumber - _subscriptionToday.DayNumber;
     public bool HasSubscriptionDate => SubscriptionEnd.HasValue;
     public SubscriptionTone DurationTone => DaysLeft switch
@@ -1236,10 +1246,9 @@ public sealed partial class AccountRowViewModel(
         _ => "дней"
     };
 
-    private static DateOnly? ReadEndDate(AccountProfile profile, UsageSnapshot? usage)
+    private static DateOnly? ReadReportedEnd(AccountProfile profile, UsageSnapshot? usage)
     {
-        if (DateOnly.TryParseExact(Metadata(profile.Note, "subscription_date"), "yyyy-MM-dd",
-            CultureInfo.InvariantCulture, DateTimeStyles.None, out var manual)) return manual;
+        if (usage?.PlanType.Equals("free", StringComparison.OrdinalIgnoreCase) == true) return null;
         if (usage?.SubscriptionUntil is { } reported) return DateOnly.FromDateTime(reported.LocalDateTime);
         return DateTimeOffset.TryParse(Metadata(profile.Note, "subscription_until"), CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal, out var until) ? DateOnly.FromDateTime(until.LocalDateTime) : null;
@@ -1260,9 +1269,12 @@ public sealed partial class AccountRowViewModel(
     internal void NotifySubscriptionTick()
     {
         var today = DateOnly.FromDateTime(DateTime.Today);
-        if (HasSubscriptionDate && today != _subscriptionToday)
+        if (today != _subscriptionToday)
         {
             _subscriptionToday = today;
+            OnPropertyChanged(nameof(SubscriptionEnd));
+            OnPropertyChanged(nameof(HasSubscriptionDate));
+            OnPropertyChanged(nameof(SubscriptionLabel));
             OnPropertyChanged(nameof(SubscriptionRemaining));
             OnPropertyChanged(nameof(DurationText));
             OnPropertyChanged(nameof(DurationTone));

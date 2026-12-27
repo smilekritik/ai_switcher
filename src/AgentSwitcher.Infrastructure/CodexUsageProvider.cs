@@ -59,6 +59,9 @@ public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector 
                 .OrderBy(x => x.WindowSeconds ?? double.MaxValue)
                 .ToArray();
             var planType = FindPlanType(usage.RootElement);
+            var reportedUntil = ParseDate(ReadString(usage.RootElement, "subscription_active_until"));
+            var currentUntil = planType.Equals("free", StringComparison.OrdinalIgnoreCase) ? null
+                : reportedUntil?.LocalDateTime.Date >= now.LocalDateTime.Date ? reportedUntil : subscriptionUntil;
             int? resetCredits = usage.RootElement.ValueKind == JsonValueKind.Object &&
                 usage.RootElement.TryGetProperty("rate_limit_reset_credits", out var credits) && credits.ValueKind == JsonValueKind.Object &&
                 credits.TryGetProperty("available_count", out var count) && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out var parsedCount)
@@ -67,7 +70,7 @@ public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector 
             return windows.Length == 0
                 ? Failed(profileId, now, "Формат ответа лимитов не распознан.", planType)
                 : new UsageSnapshot(profileId, windows, now, true, "Лимиты обновлены.", planType, resetCredits,
-                    ParseDate(ReadString(usage.RootElement, "subscription_active_until")) ?? subscriptionUntil);
+                    currentUntil);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

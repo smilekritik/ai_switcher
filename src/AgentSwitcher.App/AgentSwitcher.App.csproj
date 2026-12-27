@@ -16,7 +16,7 @@
     <RootNamespace>AgentSwitcher.App</RootNamespace>
     <Product>Agent Switcher</Product>
     <ApplicationTitle>Agent Switcher</ApplicationTitle>
-    <Version>1.0.4</Version>
+    <Version>1.0.5</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <UpdateRepository Condition="'$(UpdateRepository)' == ''">smilekritik/ai_switcher</UpdateRepository>
     <Company>Agent Switcher Contributors</Company>

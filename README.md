@@ -51,7 +51,7 @@ Right-click the tray icon to check quotas or switch accounts. A check mark ident
 | --- | --- |
 | Pick an account | By default, accounts with quota left in both windows come first, sorted by five-hour quota and then weekly quota. **Settings → General → Account order in the app and tray** also offers weekly quota, active first, name and recent use. |
 | Check limits | Cards show remaining percentages and reset times. Antigravity needs the IDE open to read fresh limits. Codex also shows saved resets when available. |
-| Track a subscription | If the provider doesn't report an end date, set it in **⋮ → Edit account**. Clear the date to return to automatic detection. |
+| Track a subscription | A paid plan can show **Subscription date unknown** if the provider only reports an earlier billing period. To set the current end date, use **⋮ → Edit account**. Clear it to return to automatic detection. |
 | Control detection | Turn off **Automatically track new accounts on this PC** under **Settings → General**. Use **Save current session** to add an unsaved sign-in manually. |
 | Review usage | **Analytics** charts quota over time. **Statistics** summarizes estimated active time and switches. Estimates depend on local usage history. |
 | Automate switching | **Settings → Automation** controls background refresh and Auto-Failover. Auto-Failover is off by default. Keep automatic refresh enabled if you use it. |
