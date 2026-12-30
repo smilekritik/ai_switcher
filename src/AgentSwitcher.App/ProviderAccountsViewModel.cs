@@ -866,7 +866,7 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
         var manualSnapshot = new UsageSnapshot(
             row.Profile.Id,
             merged,
-            DateTimeOffset.UtcNow, true, T("Изменено вручную", "Edited manually"), row.PlanType);
+            DateTimeOffset.UtcNow, true, T("Изменено вручную", "Edited manually"), row.PlanType, Skydive: latest?.Skydive);
         await _repository.SaveUsageAsync(manualSnapshot);
         var currentProfile = await _repository.GetProfileAsync(row.Profile.Id);
         if (currentProfile is not null)
@@ -1046,8 +1046,10 @@ public sealed partial class ProviderAccountsViewModel : ObservableObject
         {
             _ = TryRefreshDueIdentitiesAsync();
         }
+        LiveMismatch?.Skydive?.Tick(now);
         foreach (var row in Accounts)
         {
+            row.Skydive?.Tick(now);
             row.NotifySubscriptionTick();
             foreach (var quota in row.AllQuotas)
                 quota.NotifyTick();
@@ -1184,6 +1186,7 @@ public sealed partial class AccountRowViewModel(
     public AccountProfile Profile { get; } = profile;
     public string AvatarColor => AccountVisualColor.For(Profile.Id, Profile.Provider);
     public DateTimeOffset? UsageFetchedAt => usage?.FetchedAt;
+    public SkydiveViewModel? Skydive { get; } = SkydiveViewModel.Create(profile.Provider, usage, english);
     public bool IsCurrentlyUsed => Profile.IsActive && !apiActive;
     private readonly IReadOnlyList<QuotaRowViewModel> _allQuotas = OrderQuotas(profile, usage?.Windows, english, usage?.FetchedAt, forecasts);
     public IReadOnlyList<QuotaRowViewModel> AllQuotas => _allQuotas;
@@ -1481,6 +1484,35 @@ public sealed partial class AccountRowViewModel(
     private string T(string ru, string en) => english ? en : ru;
 }
 
+public sealed class SkydiveViewModel(SkydiveTrial trial, bool english) : ObservableObject
+{
+    public static SkydiveViewModel? Create(AccountProvider provider, UsageSnapshot? usage, bool english) =>
+        provider == AccountProvider.Codex && usage is { Success: true, Skydive: { } trial }
+            ? new(trial, english) : null;
+
+    public bool IsCurrent { get; private set; } = trial.IsCurrent(DateTimeOffset.UtcNow);
+    public double Progress => trial.PercentLeft;
+    public string Text
+    {
+        get
+        {
+            var minutes = trial.MinutesLeft == 0 && Progress > 0 ? "<1" :
+                (Progress is 0 or 100 ? "" : "≈") + trial.MinutesLeft;
+            return english ? $"Skydive  ·  {minutes} of 60 min left" : $"Skydive  ·  осталось {minutes} из 60 мин";
+        }
+    }
+    public string Detail => trial.ResetAt is { } reset
+        ? (english ? "Resets " : "Сброс ") + reset.ToLocalTime().ToString("g")
+        : (english ? "Trial ends " : "Акция до ") + SkydiveTrial.EndsAt.ToLocalTime().ToString("g");
+
+    internal void Tick(DateTimeOffset now)
+    {
+        if (!IsCurrent || trial.IsCurrent(now)) return;
+        IsCurrent = false;
+        OnPropertyChanged(nameof(IsCurrent));
+    }
+}
+
 public sealed class QuotaRowViewModel : ObservableObject
 {
     private readonly bool _english;
@@ -1722,6 +1754,7 @@ public sealed partial class DetectedLiveSessionViewModel(DetectedLiveSession ses
     public AccountProvider Provider => Session.Provider;
     public string ProviderName => ProviderDisplay.Name(Session.Provider);
     public IReadOnlyList<QuotaRowViewModel> Quotas { get; } = OrderQuotas(session.Usage?.Windows, english, session.Usage?.FetchedAt);
+    public SkydiveViewModel? Skydive { get; } = SkydiveViewModel.Create(session.Provider, session.Usage, english);
     public bool HasQuotas => Quotas.Count > 0;
     public string MismatchTitle => Tracking ? L10n.T("Сейчас на ПК", "Signed in on this PC") : L10n.Get("LiveMismatchTitle");
     public string MismatchDescription => Tracking

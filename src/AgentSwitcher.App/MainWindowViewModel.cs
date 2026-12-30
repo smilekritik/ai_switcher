@@ -484,7 +484,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Notifications.DesktopNotifyResetCredit,
         Notifications.DesktopNotifyScheduledResetWeekly,
         Notifications.DesktopNotifyUnscheduledResetWeekly,
-        GeneralSettings.AutoTrackNewAccounts);
+        GeneralSettings.AutoTrackNewAccounts,
+        GeneralSettings.ShowSkydiveLimits);
 
     private string T(string ru, string en) => GeneralSettings.SelectedLanguage == "English" ? en : ru;
 

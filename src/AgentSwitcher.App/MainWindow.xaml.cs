@@ -26,8 +26,12 @@ public partial class MainWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer _windowSizeSaveTimer;
     private readonly CancellationTokenSource _updateLifetime = new();
 
+    private AvailableUpdate? _availableUpdate;
+    private readonly GitHubUpdates _updates;
+    private UpdateDialog? _updateDialog;
+
     public MainWindow(MainWindowViewModel viewModel, INotificationMonitor notificationMonitor, TelegramBot telegramBot,
-        CodexWindowService windows)
+        GitHubUpdates updates, CodexWindowService windows)
     {
         InitializeComponent();
         WindowTheme.Attach(this);
@@ -90,9 +94,7 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             await EnsureInitializedAsync();
-            var savedSize = _viewModel.SavedWindowSize;
-            Width = Math.Min(Math.Max(MinWidth, savedSize.Width), SystemParameters.WorkArea.Width);
-            Height = Math.Min(Math.Max(MinHeight, savedSize.Height), SystemParameters.WorkArea.Height);
+            FitWindow(center: true);
             _settingsLoaded = true;
             RefreshTelegramCommandState();
         };
@@ -104,23 +106,87 @@ public partial class MainWindow : Window
         Closed += (_, _) => _telegramBot.GuestsChanged -= OnTelegramGuestsChanged;
         Closed += (_, _) => _telegramBot.CommandStateChanged -= OnTelegramCommandStateChanged;
         // The window can start hidden and never raise Loaded. The constructor runs once per GUI instance.
+        _updates = updates;
         _windows = windows;
         _windows.Load();
         AutoWindowToggle.IsChecked = _windows.Automation.Enabled;
-        Title = $"Agent Switcher · Private {GitHubUpdates.Display(GitHubUpdates.Installed)}";
+        Title = $"Agent Switcher · {GitHubUpdates.Display(GitHubUpdates.Installed)}";
         _trayIcon.Text = Title;
         _ = _windows.MonitorResetsAsync(_updateLifetime.Token);
         _ = _windows.MaintainCatalogAsync(_updateLifetime.Token);
+        RefreshUpdateActions();
+        _ = updates.MonitorAsync(ShowAvailableUpdate, _updateLifetime.Token,
+            checkOnStart: System.Windows.Application.Current is not App { CheckOnLaunch: true });
+    }
+
+    private void ShowAvailableUpdate(AvailableUpdate update)
+    {
+        _availableUpdate = update;
+        var version = GitHubUpdates.Display(update.Version);
+        RefreshUpdateActions();
+        if (!IsVisible && _updateDialog is null)
+            _trayIcon.ShowBalloonTip(6000, "Agent Switcher", L10n.Format("UpdateNotice", version), Forms.ToolTipIcon.Info);
+    }
+
+    private void CheckForUpdates_Click(object sender, RoutedEventArgs e) => CheckForUpdates();
+
+    private void RefreshUpdateActions()
+    {
         RefreshWindowModel();
-        if (System.Windows.Application.Current is App app)
+        var title = _availableUpdate is { } update
+            ? L10n.Format("UpdateToVersion", GitHubUpdates.Display(update.Version))
+            : L10n.Get("CheckForUpdates");
+        UpdateLabel.Text = title;
+        UpdateButton.SetResourceReference(ForegroundProperty, _availableUpdate is null ? "TextBrush" : "SuccessBrush");
+        if (System.Windows.Application.Current is not App app || !UpdateInstaller.IsStandalone) return;
+        try
         {
-            try { System.Windows.Shell.JumpList.SetJumpList(app, new System.Windows.Shell.JumpList()); }
-            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or NotSupportedException)
-            { System.Diagnostics.Debug.WriteLine(ex); }
+            var list = new System.Windows.Shell.JumpList();
+            list.JumpItems.Add(new System.Windows.Shell.JumpTask
+            {
+                Title = title,
+                Description = $"Agent Switcher {GitHubUpdates.Display(GitHubUpdates.Installed)}",
+                ApplicationPath = Environment.ProcessPath!,
+                WorkingDirectory = AppContext.BaseDirectory,
+                Arguments = App.CheckUpdatesFlag,
+                IconResourcePath = Environment.ProcessPath!,
+                IconResourceIndex = 0
+            });
+            System.Windows.Shell.JumpList.SetJumpList(app, list);
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or NotSupportedException)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
         }
     }
 
-    internal void CheckForUpdates() => RestoreFromTray();
+    internal void CheckForUpdates()
+    {
+        if (_quitting || _closePending) return;
+        if (_updateDialog is not null) { _updateDialog.Activate(); return; }
+        if (OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible) is { } child) { child.Activate(); return; }
+        _updateDialog = new UpdateDialog(_updates, () => _viewModel.IsBusy || _switchingTargetName != null || _addingAccount);
+        if (IsVisible && WindowState != WindowState.Minimized)
+        {
+            _updateDialog.Owner = this;
+            _updateDialog.ShowInTaskbar = false;
+            _updateDialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        try
+        {
+            if (_updateDialog.ShowDialog() == true) Quit();
+            else if (_updateDialog.Latest is { } release)
+            {
+                if (release.Version > GitHubUpdates.Installed) ShowAvailableUpdate(release);
+                else if (_availableUpdate is not null)
+                {
+                    _availableUpdate = null;
+                    RefreshUpdateActions();
+                }
+            }
+        }
+        finally { _updateDialog = null; }
+    }
 
     // Tray pop-ups for limit resets. Raised from the refresh thread, so marshal to the UI.
     private void OnLocalNotifications(IReadOnlyList<NotificationEvent> events)
@@ -578,7 +644,8 @@ public partial class MainWindow : Window
             _isTrayRefreshing,
             _switchingTargetName,
             L10n.IsEnglish,
-            sortMode);
+            sortMode,
+            _viewModel.GeneralSettings.ShowSkydiveLimits);
 
         RenderTrayMenu(menu, trayData);
     }
@@ -921,9 +988,47 @@ public partial class MainWindow : Window
         return (Drawing.Icon)icon.Clone();
     }
 
+    internal static Rect FitBounds(Rect work, Rect requested, bool center)
+    {
+        var width = Math.Min(requested.Width, work.Width);
+        var height = Math.Min(requested.Height, work.Height);
+        var x = center ? work.Left + (work.Width - width) / 2 : Math.Clamp(requested.Left, work.Left, work.Left + (work.Width - width));
+        var y = center ? work.Top + (work.Height - height) / 2 : Math.Clamp(requested.Top, work.Top, work.Top + (work.Height - height));
+        return new Rect(x, y, width, height);
+    }
+
+    private void FitWindow(bool center)
+    {
+        if (WindowState != WindowState.Normal || PresentationSource.FromVisual(this)?.CompositionTarget is not { } target) return;
+        var screen = Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+        var area = screen.WorkingArea;
+        var work = Rect.Transform(new Rect(area.X, area.Y, area.Width, area.Height), target.TransformFromDevice);
+        MinWidth = Math.Min(920, work.Width);
+        MinHeight = Math.Min(620, work.Height);
+        var saved = _viewModel.SavedWindowSize;
+        var requested = new Rect(Left, Top, Math.Max(MinWidth, center ? saved.Width : Width),
+            Math.Max(MinHeight, center ? saved.Height : Height));
+        var bounds = FitBounds(work, requested, center);
+        Width = bounds.Width;
+        Height = bounds.Height;
+        Left = bounds.Left;
+        Top = bounds.Top;
+    }
+
     public void RestoreFromTray()
     {
-        Dispatcher.Invoke(() => { ShowInTaskbar = true; Show(); WindowState = WindowState.Normal; Activate(); Topmost = true; Topmost = false; Focus(); _viewModel.SetWindowVisible(true); });
+        Dispatcher.Invoke(() =>
+        {
+            ShowInTaskbar = true;
+            Show();
+            WindowState = WindowState.Normal;
+            if (_settingsLoaded) FitWindow(center: false);
+            Activate();
+            Topmost = true;
+            Topmost = false;
+            Focus();
+            _viewModel.SetWindowVisible(true);
+        });
     }
 
     private sealed class TrayColorTable : Forms.ProfessionalColorTable
@@ -1667,6 +1772,13 @@ public partial class MainWindow : Window
     }
 
     private async void SettingChanged_Click(object sender, RoutedEventArgs e) => await _viewModel.SaveSettingsAsync();
+    private async void SkydiveChanged_Click(object sender, RoutedEventArgs e)
+    {
+        await SaveAccountDisplayAsync();
+        if (_viewModel.GeneralSettings.ShowSkydiveLimits && _viewModel.GeneralSettings.TrackCodex)
+            await _viewModel.RefreshAllAsync(refreshCurrent: true);
+    }
+
     private async void TraySettingChanged_Click(object sender, RoutedEventArgs e) => await SaveAccountDisplayAsync();
 
     private async Task SaveAccountDisplayAsync()
@@ -1684,7 +1796,7 @@ public partial class MainWindow : Window
         if (_settingsLoaded && sender is ComboBox { SelectedItem: string language } && language != _viewModel.GeneralSettings.SelectedLanguage)
         {
             await _viewModel.SetLanguageAsync(language);
-            RefreshWindowModel();
+            RefreshUpdateActions();
             RefreshTelegramCommandState();
         }
     }

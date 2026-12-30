@@ -6,13 +6,14 @@ using AgentSwitcher.Core;
 
 namespace AgentSwitcher.Infrastructure;
 
-public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector inspector) : IUsageProvider, ICodexResetCreditService
+public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector inspector, IProfileRepository? repository = null) : IUsageProvider, ICodexResetCreditService
 {
     private static readonly Uri ResetCreditsEndpoint = new("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits");
     private static readonly Uri RedeemResetCreditEndpoint = new("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume");
 
     // The endpoint the Codex CLI itself reads; the second is the newer alias, tried on 404.
     private static readonly Uri Endpoint = new("https://chatgpt.com/backend-api/wham/usage");
+    private static readonly Uri SkydiveEndpoint = new(Endpoint, "?source=skydive");
     private static readonly Uri FallbackEndpoint = new("https://chatgpt.com/backend-api/codex/usage");
 
     public async Task<UsageSnapshot> FetchAsync(Guid profileId, ReadOnlyMemory<byte> authBytes, CancellationToken cancellationToken = default)
@@ -44,10 +45,14 @@ public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector 
             // The documented shape keeps the account's own limits under rate_limit
             // (primary_window / secondary_window); code review and additional limits live in
             // sibling objects and must not be mistaken for the main 5h/weekly windows.
-            if (usage.RootElement.ValueKind == JsonValueKind.Object &&
-                usage.RootElement.TryGetProperty("rate_limit", out var rateLimit) && rateLimit.ValueKind == JsonValueKind.Object)
+            var root = usage.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return Failed(profileId, now, "Формат ответа лимитов не распознан.");
+            if (root.TryGetProperty("rate_limit", out var rateLimit))
                 Collect(rateLimit, "rate_limit", candidates);
-            if (candidates.Count == 0) Collect(usage.RootElement, "", candidates);
+            else
+                foreach (var name in new[] { "primary_window", "secondary_window", "windows" })
+                    if (root.TryGetProperty(name, out var window)) Collect(window, name, candidates);
             var usableCandidates = candidates.Any(x => x.WindowSeconds is not null)
                 ? candidates.Where(x => x.WindowSeconds is not null)
                 : candidates.Where(x => x.PercentLeft is not null);
@@ -70,7 +75,7 @@ public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector 
             return windows.Length == 0
                 ? Failed(profileId, now, "Формат ответа лимитов не распознан.", planType)
                 : new UsageSnapshot(profileId, windows, now, true, "Лимиты обновлены.", planType, resetCredits,
-                    currentUntil);
+                    currentUntil, await ReadSkydiveAsync(accessToken, accountId, cancellationToken));
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -80,6 +85,54 @@ public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector 
         {
             return Failed(profileId, now, "Не удалось обновить лимиты: " + ex.Message);
         }
+    }
+
+    private async Task<SkydiveTrial?> ReadSkydiveAsync(string token, string? accountId, CancellationToken ct)
+    {
+        if (repository is null || DateTimeOffset.UtcNow >= SkydiveTrial.EndsAt) return null;
+        try
+        {
+            if (!(await repository.GetSettingsAsync(ct)).ShowSkydiveLimits) return null;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            using var response = await SendAsync(SkydiveEndpoint, token, accountId, timeout.Token);
+            if (!response.IsSuccessStatusCode) return null;
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
+            return ParseSkydive(document.RootElement);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // An optional trial lookup must never invalidate the main account limits.
+            return null;
+        }
+    }
+
+    internal static SkydiveTrial? ParseSkydive(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        if (!root.TryGetProperty("skydive_rate_limit", out var limit) || limit.ValueKind != JsonValueKind.Object)
+            if (!root.TryGetProperty("rate_limit", out limit) || limit.ValueKind != JsonValueKind.Object) return null;
+
+        foreach (var key in new[] { "primary_window", "secondary_window" })
+        {
+            if (!limit.TryGetProperty(key, out var window) || window.ValueKind != JsonValueKind.Object ||
+                !window.TryGetProperty("is_trial", out var trial) || trial.ValueKind != JsonValueKind.True ||
+                Number(window, "limit_window_seconds") != 604800) continue;
+            var reset = Reset(window);
+            var exhausted = limit.TryGetProperty("limit_reached", out var reached) && reached.ValueKind == JsonValueKind.True ||
+                limit.TryGetProperty("allowed", out var allowed) && allowed.ValueKind == JsonValueKind.False ||
+                reset.HasValue && root.TryGetProperty("rate_limit_upsell", out var banner) && banner.ValueKind == JsonValueKind.Object &&
+                ReadString(banner, "banner_type")?.EndsWith("_rate_limit_reached", StringComparison.Ordinal) == true &&
+                Reset(banner) == reset;
+            double? left = exhausted ? 0 : Number(window, "remaining_percent") ?? 100 - Number(window, "used_percent");
+            if (left is not (>= 0 and <= 100)) continue;
+            if (window.TryGetProperty("will_reset", out var renew) && renew.ValueKind == JsonValueKind.False ||
+                reset >= SkydiveTrial.EndsAt) reset = null;
+            return new SkydiveTrial(left.Value, reset);
+        }
+        return null;
     }
 
     public async Task<IReadOnlyList<ResetCredit>> ListAsync(ReadOnlyMemory<byte> authBytes, CancellationToken cancellationToken = default)
@@ -210,7 +263,9 @@ public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector 
         if (element.ValueKind == JsonValueKind.Object)
         {
             var left = Number(element, "percent_left") ?? Number(element, "remaining_percent");
-            var used = Number(element, "used_percent"); if (left is null && used is not null) left = Math.Clamp(100 - used.Value, 0, 100);
+            if (left is < 0 or > 100) left = null;
+            if (left is null && Number(element, "used_percent") is double used && used >= 0)
+                left = Math.Max(0, 100 - used);
             var reset = Reset(element);
             var windowSeconds = Number(element, "limit_window_seconds") ?? Number(element, "window_seconds");
             if (left is not null || reset is not null) result.Add(new Candidate(path, left, reset, windowSeconds));
@@ -227,14 +282,24 @@ public sealed class CodexUsageProvider(HttpClient client, IAuthSessionInspector 
         foreach (var name in new[] { "reset_at", "resets_at", "next_reset_at", "reset_time" })
         {
             if (!element.TryGetProperty(name, out var value)) continue;
-            if (value.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(value.GetString(), out var parsed)) return parsed;
-            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var unix)) return unix > 10_000_000_000 ? DateTimeOffset.FromUnixTimeMilliseconds(unix) : DateTimeOffset.FromUnixTimeSeconds(unix);
+            if (Number(element, name) is double unix)
+            {
+                if (unix is > 0 and <= 10_000_000_000) return DateTimeOffset.FromUnixTimeSeconds((long)unix);
+                if (unix is > 10_000_000_000 and <= 253402300799999) return DateTimeOffset.FromUnixTimeMilliseconds((long)unix);
+            }
+            else if (value.ValueKind == JsonValueKind.String && ParseDate(value.GetString()) is { } parsed)
+                return parsed;
         }
-        return null;
+        return Number(element, "reset_after_seconds") is double delay && delay is >= 0 and <= 31536000
+            ? DateTimeOffset.UtcNow.AddSeconds(delay) : null;
     }
 
     private static double? Number(JsonElement e, string name) => e.TryGetProperty(name, out var v) ? v.ValueKind switch
-    { JsonValueKind.Number when v.TryGetDouble(out var n) => n, JsonValueKind.String when double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) => n, _ => null } : null;
+    {
+        JsonValueKind.Number when v.TryGetDouble(out var n) && double.IsFinite(n) => n,
+        JsonValueKind.String when double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) => n,
+        _ => null
+    } : null;
     private static string? ReadString(JsonElement e, string name) => e.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     private sealed record Candidate(string Path, double? PercentLeft, DateTimeOffset? ResetAt, double? WindowSeconds);
 }

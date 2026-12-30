@@ -42,6 +42,8 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
         await command.ExecuteNonQueryAsync(cancellationToken);
         await EnsureColumnAsync(connection, "profiles", "provider", "TEXT NOT NULL DEFAULT 'Codex'", cancellationToken);
         await EnsureColumnAsync(connection, "profiles", "is_paused", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+        await EnsureColumnAsync(connection, "snapshots", "skydive_left", "REAL", cancellationToken, "usage");
+        await EnsureColumnAsync(connection, "snapshots", "skydive_reset", "INTEGER", cancellationToken, "usage");
 
         // One-time transform of any legacy wide usage tables (in app.db OR the first-gen usage.db)
         // into the compact schema above, then drop the old tables.
@@ -415,7 +417,9 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
         var msgId = await EnsureMessageAsync(connection, tx, s.Message, cancellationToken);
 
         var command = connection.CreateCommand(); command.Transaction = tx;
-        command.CommandText = "INSERT INTO usage.snapshots(uid,fetched_at,success,msg_id) VALUES($uid,$fetched,$success,$msg); SELECT last_insert_rowid();";
+        command.CommandText = "INSERT INTO usage.snapshots(uid,fetched_at,success,msg_id,skydive_left,skydive_reset) VALUES($uid,$fetched,$success,$msg,$sky,$skyReset); SELECT last_insert_rowid();";
+        Add(command, "$sky", (object?)s.Skydive?.PercentLeft);
+        Add(command, "$skyReset", (object?)ToUnixNullable(s.Skydive?.ResetAt));
         Add(command, "$uid", uid); Add(command, "$fetched", ToUnix(s.FetchedAt));
         Add(command, "$success", s.Success ? 1 : 0); Add(command, "$msg", (object?)msgId);
         var snapshotId = (long)(await command.ExecuteScalarAsync(cancellationToken) ?? throw new InvalidOperationException("Не удалось сохранить снимок лимитов."));
@@ -443,7 +447,7 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
         await using var connection = await OpenAsync(withUsage: true, cancellationToken);
         var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT s.id, s.fetched_at, s.success, m.text, a.plan
+            SELECT s.id, s.fetched_at, s.success, m.text, a.plan, s.skydive_left, s.skydive_reset
             FROM usage.snapshots s JOIN usage.accounts a ON a.uid = s.uid
             LEFT JOIN usage.messages m ON m.id = s.msg_id
             WHERE a.profile_id = $id ORDER BY s.id DESC LIMIT 1
@@ -453,12 +457,13 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
         if (!await r.ReadAsync(cancellationToken)) return null;
         var snapshotId = r.GetInt64(0); var fetched = FromUnix(r.GetInt64(1)); var success = r.GetInt32(2) == 1;
         var message = r.IsDBNull(3) ? "" : r.GetString(3); var plan = r.GetString(4);
+        var trial = r.IsDBNull(5) ? null : new SkydiveTrial(r.GetDouble(5), FromUnixNullable(r, 6));
         await r.DisposeAsync();
         var windowsCommand = connection.CreateCommand();
         windowsCommand.CommandText = "SELECT k.name,k.window_seconds,w.percent_left,w.reset_at,w.source FROM usage.windows w JOIN usage.kinds k ON k.id=w.kind_id WHERE w.snapshot_id=$id ORDER BY w.id ASC"; Add(windowsCommand, "$id", snapshotId);
         await using var wr = await windowsCommand.ExecuteReaderAsync(cancellationToken); var windows = new List<QuotaWindow>();
         while (await wr.ReadAsync(cancellationToken)) windows.Add(new QuotaWindow(wr.GetString(0), wr.IsDBNull(1) ? null : wr.GetDouble(1), wr.IsDBNull(2) ? null : wr.GetDouble(2), FromUnixNullable(wr, 3), (QuotaSource)wr.GetInt32(4)));
-        return new UsageSnapshot(profileId, windows, fetched, success, message, plan);
+        return new UsageSnapshot(profileId, windows, fetched, success, message, plan, Skydive: trial);
     }
 
     public async Task<UsageSnapshot?> GetLatestUsageNotMatchingAsync(
@@ -732,7 +737,8 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
             values.GetValueOrDefault("desktop_notify_reset_credit", "true") == "true",
             values.GetValueOrDefault("desktop_notify_scheduled_reset_weekly", "false") == "true",
             values.GetValueOrDefault("desktop_notify_unscheduled_reset_weekly", "true") == "true",
-            values.GetValueOrDefault("auto_track_new_accounts", "true") == "true");
+            values.GetValueOrDefault("auto_track_new_accounts", "true") == "true",
+            values.GetValueOrDefault("show_skydive_limits") == "true");
     }
 
     public async Task SaveSettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)
@@ -781,6 +787,7 @@ public sealed class SqliteProfileRepository(AppPaths paths) : IProfileRepository
             ("track_claude", settings.TrackClaude ? "true" : "false"),
             ("track_antigravity", settings.TrackAntigravity ? "true" : "false"),
             ("auto_track_new_accounts", settings.AutoTrackNewAccounts ? "true" : "false"),
+            ("show_skydive_limits", settings.ShowSkydiveLimits ? "true" : "false"),
             ("desktop_notify_scheduled_reset", settings.DesktopNotifyScheduledReset ? "true" : "false"),
             ("desktop_notify_unscheduled_reset", settings.DesktopNotifyUnscheduledReset ? "true" : "false"),
             ("desktop_notify_reset_credit", settings.DesktopNotifyResetCredit ? "true" : "false"),

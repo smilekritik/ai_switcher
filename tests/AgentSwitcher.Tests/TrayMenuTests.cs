@@ -34,6 +34,28 @@ public sealed class TrayMenuTests
     }
 
     [Fact]
+    public void SkydiveShowsIndependentTrialMinutesOnlyWhenEnabled()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var usage = new UsageSnapshot(Guid.NewGuid(), [
+            new("hourly", 18000, 68, now.AddHours(1), QuotaSource.Automatic),
+            new("weekly", 604800, 79, now.AddDays(1), QuotaSource.Automatic)
+        ], now, true, "OK", Skydive: new SkydiveTrial(75, null));
+        var row = CreateRow("demo", "", AccountProvider.Codex, AccountStatus.Active, true, usage: usage);
+        var claude = CreateRow("other", "", AccountProvider.Claude, AccountStatus.Active, true, usage: usage);
+        Assert.Null(claude.Skydive);
+        Assert.Equal(75, row.Skydive!.Progress);
+        Assert.Contains("45 of 60 min left", row.Skydive.Text);
+        IEnumerable<string> Lines(bool enabled) => TrayMenuDataBuilder.Build([row, claude], true, true, true,
+            true, true, false, false, false, null, true, showSkydiveLimits: enabled)
+            .Sections.SelectMany(s => s.Accounts).SelectMany(a => a.SubItems).Select(s => s.Text);
+        Assert.DoesNotContain(Lines(false), s => s.Contains("Skydive"));
+        Assert.Equal(row.Skydive.IsCurrent ? 1 : 0, Lines(true).Count(s => s.Contains("Skydive")));
+        row.Skydive.Tick(SkydiveTrial.EndsAt);
+        Assert.DoesNotContain(Lines(true), s => s.Contains("Skydive"));
+    }
+
+    [Fact]
     public void TrayMenu_StatusRepresentation_ActiveAccountShowsCheckmarkAndPlan()
     {
         var row = CreateRow("kritik", "kritik@example.com", AccountProvider.Codex, AccountStatus.Active, isCurrentlyUsed: true, planType: "plus", isEnglish: true);

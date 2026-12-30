@@ -117,6 +117,34 @@ public sealed class SettingsAndAdvancedTests : IDisposable
     }
 
     [Fact]
+    public void WindowFitsWorkAreaOnStartupAndTrayRestore()
+    {
+        var saved = new System.Windows.Rect(408, 145, 1156, 960);
+        var work = new System.Windows.Rect(0, 0, 1920, 1050);
+        Assert.Equal(new System.Windows.Rect(382, 45, 1156, 960), MainWindow.FitBounds(work, saved, true));
+        Assert.Equal(new System.Windows.Rect(408, 90, 1156, 960), MainWindow.FitBounds(work, saved, false));
+        var small = new System.Windows.Rect(-900, 32, 900, 600);
+        Assert.Equal(small, MainWindow.FitBounds(small, saved, true));
+        Assert.Equal(small, MainWindow.FitBounds(small, saved, false));
+    }
+
+    [Fact]
+    public async Task SkydiveIsOptInAndPersists()
+    {
+        var (repo, _, _) = CreateHarness();
+        await repo.InitializeAsync();
+        Assert.False((await repo.GetSettingsAsync()).ShowSkydiveLimits);
+        await repo.SaveSettingsAsync(new AppSettings(ShowSkydiveLimits: true));
+        Assert.True((await repo.GetSettingsAsync()).ShowSkydiveLimits);
+        var id = Guid.NewGuid();
+        var trial = new SkydiveTrial(50, DateTimeOffset.FromUnixTimeSeconds(1798634192));
+        await repo.SaveUsageAsync(new UsageSnapshot(id, [], DateTimeOffset.UtcNow, true, "ok", Skydive: trial));
+        var restored = await repo.GetLatestUsageAsync(id);
+        Assert.Equal(trial, restored!.Skydive);
+        Assert.Empty(restored.Windows);
+    }
+
+    [Fact]
     public async Task AppSettings_WindowSize_RoundTripsThroughRepository()
     {
         var (repo, _, _) = CreateHarness();

@@ -51,6 +51,8 @@ Right-click the tray icon to check quotas or switch accounts. A check mark ident
 | --- | --- |
 | Pick an account | By default, accounts with quota left in both windows come first, sorted by five-hour quota and then weekly quota. **Settings → General → Account order in the app and tray** also offers weekly quota, active first, name and recent use. |
 | Check limits | Cards show remaining percentages and reset times. Antigravity needs the IDE open to read fresh limits. Codex also shows saved resets when available. |
+| Check Skydive limits | Enable **Settings → General → Show Skydive limits** to see remaining minutes on cards and in the tray. The app estimates minutes from the separate 60-minute allowance when Skydive reports it. [OpenAI’s trial](https://help.openai.com/en/articles/20001753-skydive-holiday-promo) ends January 2, 2027 at 18:00 UTC. |
+| Start a five-hour window automatically | Enable **Start the 5h cooldown after a reset** under **Settings → General**. After a scheduled or bonus reset the app sends “1” to the selected Codex model. This consumes quota. Use **⋮** to exclude individual accounts. |
 | Track a subscription | A paid plan can show **Subscription date unknown** if the provider only reports an earlier billing period. To set the current end date, use **⋮ → Edit account**. Clear it to return to automatic detection. |
 | Control detection | Turn off **Automatically track new accounts on this PC** under **Settings → General**. Use **Save current session** to add an unsaved sign-in manually. |
 | Review usage | **Analytics** charts quota over time. **Statistics** summarizes estimated active time and switches. Estimates depend on local usage history. |

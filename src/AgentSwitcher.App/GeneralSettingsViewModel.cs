@@ -23,6 +23,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
 
     [ObservableProperty] private string codexHome = "";
     [ObservableProperty] private bool launchAfterSwitch = true;
+    [ObservableProperty] private bool showSkydiveLimits;
     [ObservableProperty] private bool trayShowCodex = true;
     [ObservableProperty] private bool trayShowClaude = true;
     [ObservableProperty] private bool trayShowAntigravity = true;
@@ -91,6 +92,9 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     public string SavedImmediatelyText => T("Настройка сохраняется сразу", "Applied immediately");
     public string TraySettingsText => T("Трей и Telegram", "Tray and Telegram");
     public string TraySettingsHelp => T("Выберите видимые сервисы. Эти настройки действуют для всех пользователей Telegram. Опрос лимитов продолжается.", "Choose which services to show. These settings apply to every Telegram user. Usage continues to update.");
+    public string SkydiveText => T("Показывать лимиты Skydive", "Show Skydive limits");
+    public string SkydiveHelp => T("Показывать остаток пробных 60 минут в карточках и трее, если Skydive сообщает лимит. Минуты рассчитаны по проценту расхода.",
+        "Show remaining trial minutes on cards and in the tray when Skydive reports a 60-minute allowance. Minutes are estimated from usage.");
     public string TrayCodexText => T("Показывать Codex", "Show Codex");
     public string TrayClaudeText => T("Показывать Claude", "Show Claude");
     public string TrayAntigravityText => T("Показывать Antigravity IDE", "Show Antigravity IDE");
@@ -118,6 +122,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     {
         CodexHome = settings.CodexHome;
         LaunchAfterSwitch = settings.LaunchCodexAfterSwitch;
+        ShowSkydiveLimits = settings.ShowSkydiveLimits;
         TrayShowCodex = settings.TrayShowCodex;
         TrayShowClaude = settings.TrayShowClaude;
         TrayShowAntigravity = settings.TrayShowAntigravity;
@@ -167,6 +172,8 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(SavedImmediatelyText));
         OnPropertyChanged(nameof(TraySettingsText));
         OnPropertyChanged(nameof(TraySettingsHelp));
+        OnPropertyChanged(nameof(SkydiveText));
+        OnPropertyChanged(nameof(SkydiveHelp));
         OnPropertyChanged(nameof(TrayCodexText));
         OnPropertyChanged(nameof(TrayClaudeText));
         OnPropertyChanged(nameof(TrayAntigravityText));

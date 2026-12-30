@@ -57,7 +57,8 @@ public static class TrayMenuDataBuilder
         bool isRefreshing,
         string? switchingTargetName,
         bool isEnglish,
-        string sortMode = AccountSortModes.FiveHour)
+        string sortMode = AccountSortModes.FiveHour,
+        bool showSkydiveLimits = false)
     {
         var sections = new List<TraySectionData>();
         var providers = new[] { AccountProvider.Codex, AccountProvider.Claude, AccountProvider.Antigravity };
@@ -151,6 +152,8 @@ public static class TrayMenuDataBuilder
                             QuotaDetailText: quota.TrayDetailText,
                             ForecastText: quota.TrayForecastText));
                     }
+                    if (showSkydiveLimits && row.Skydive is { IsCurrent: true } trial)
+                        subItems.Add(new TraySubItemData("       " + trial.Text, "#B8C0C5", Tooltip: trial.Detail));
                 }
 
                 accountItems.Add(new TrayAccountItemData(

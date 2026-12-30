@@ -32,6 +32,54 @@ public sealed class UsageProviderTests
     }
 
     [Fact]
+    public void SkydiveParsesOnlyTrialWindowsAndHonorsExhaustion()
+    {
+        static SkydiveTrial? Parse(string json)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            return CodexUsageProvider.ParseSkydive(doc.RootElement);
+        }
+        Assert.Null(Parse("""{"rate_limit":{"primary_window":{"used_percent":90,"limit_window_seconds":604800}}}"""));
+        var full = Parse("""{"rate_limit":{"primary_window":{"used_percent":0,"is_trial":true,"limit_window_seconds":604800,"will_reset":false,"reset_at":1799226724}}}""");
+        Assert.Equal(60, full!.MinutesLeft);
+        Assert.Null(full.ResetAt);
+        var partial = Parse("""{"skydive_rate_limit":{"secondary_window":{"used_percent":25,"limit_window_seconds":604800,"is_trial":true}}}""");
+        Assert.Equal(45, partial!.MinutesLeft);
+        var empty = Parse("""{"rate_limit":{"limit_reached":true,"primary_window":{"used_percent":99,"limit_window_seconds":604800,"is_trial":true}}}""");
+        Assert.Equal(0, empty!.MinutesLeft);
+    }
+
+    [Fact]
+    public async Task MissingSharedLimitsNeverUseReviewOrExtraWindows()
+    {
+        const string response = """
+            {"rate_limit":null,"code_review_rate_limit":{"primary_window":{"used_percent":99,"limit_window_seconds":604800}},
+             "additional_rate_limits":[{"used_percent":50,"limit_window_seconds":18000}]}
+            """;
+        using var client = new HttpClient(new StubHandler(response));
+        var result = await new CodexUsageProvider(client, new JsonAuthSessionInspector())
+            .FetchAsync(Guid.NewGuid(), AuthAndVaultTests.Auth("account", "token"));
+        Assert.False(result.Success);
+        Assert.Empty(result.Windows);
+    }
+
+    [Fact]
+    public async Task ReadsStringTimestampsAndFallsBackToRelativeReset()
+    {
+        const string response = """
+            {"rate_limit":{"primary_window":{"used_percent":"32","limit_window_seconds":18000,"reset_at":"1893456000000"},
+            "secondary_window":{"remaining_percent":"NaN","used_percent":21,"limit_window_seconds":604800,"reset_at":9999999999999999,"reset_after_seconds":3600}}}
+            """;
+        using var client = new HttpClient(new StubHandler(response));
+        var result = await new CodexUsageProvider(client, new JsonAuthSessionInspector())
+            .FetchAsync(Guid.NewGuid(), AuthAndVaultTests.Auth("account", "token"));
+        Assert.Equal(68, result.Windows[0].PercentLeft);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1893456000), result.Windows[0].ResetAt);
+        Assert.Equal(79, result.Windows[1].PercentLeft);
+        Assert.InRange(result.Windows[1].ResetAt!.Value, result.FetchedAt.AddMinutes(59), result.FetchedAt.AddMinutes(61));
+    }
+
+    [Fact]
     public async Task ParsesPrimaryAndSecondaryWindows()
     {
         const string response = """{"rate_limit":{"primary_window":{"used_percent":36,"limit_window_seconds":18000,"reset_at":1893456000},"secondary_window":{"remaining_percent":31,"limit_window_seconds":604800,"reset_at":1893542400}}}""";

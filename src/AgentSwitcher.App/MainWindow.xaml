@@ -26,6 +26,32 @@
             </StackPanel>
         </DataTemplate>
 
+        <Style x:Key="SkydiveMeter" TargetType="ContentControl">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <StackPanel Margin="0,9,10,0" ToolTip="{Binding Detail}">
+                            <TextBlock Text="{Binding Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap"/>
+                            <ProgressBar Value="{Binding Progress, Mode=OneWay}" Height="4" Foreground="{DynamicResource AccentBrush}"
+                                         Margin="0,5,0,0" AutomationProperties.Name="{Binding Text}"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding DataContext.GeneralSettings.ShowSkydiveLimits, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"/>
+                        <Condition Binding="{Binding Content.IsCurrent, RelativeSource={RelativeSource Self}}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Visible"/>
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- Account Card template -->
         <DataTemplate x:Key="AccountCardTemplate">
             <Border x:Name="AccountCard" Style="{StaticResource AccountCardBorder}">
@@ -135,6 +161,7 @@
                                 </Style>
                             </ItemsControl.ItemContainerStyle>
                         </ItemsControl>
+                        <ContentControl Content="{Binding Skydive}" Style="{StaticResource SkydiveMeter}"/>
 
                         <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="6" Padding="14,10" Margin="0,0,16,0" VerticalAlignment="Center" Visibility="{Binding RequiresLogin, Converter={StaticResource BoolToVisibility}}">
                             <StackPanel Orientation="Horizontal">
@@ -311,6 +338,16 @@
                             <TextBlock Text="{Binding GeneralSettings.AboutText}"/>
                         </StackPanel>
                     </Button>
+                    <Button x:Name="UpdateButton" Style="{StaticResource NavButton}" HorizontalContentAlignment="Left"
+                            Margin="0,4,0,0" Click="CheckForUpdates_Click" AutomationProperties.Name="{Binding Text, ElementName=UpdateLabel}">
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="18" Height="18" Margin="0,0,10,0">
+                                <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                            <TextBlock x:Name="UpdateLabel" Text="{DynamicResource CheckForUpdates}"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
@@ -388,6 +425,7 @@
                                 <ItemsControl ItemsSource="{Binding LiveMismatch.Quotas}" ItemTemplate="{StaticResource QuotaWindowTemplate}">
                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                 </ItemsControl>
+                                <ContentControl Content="{Binding LiveMismatch.Skydive}" Style="{StaticResource SkydiveMeter}"/>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -1019,6 +1057,11 @@
                             <ComboBox ItemsSource="{Binding SortOptions}" SelectedValuePath="Key" DisplayMemberPath="Value"
                                       SelectedValue="{Binding AccountSort, Mode=OneWay}" SelectionChanged="AccountSort_SelectionChanged"
                                       AutomationProperties.Name="{Binding AccountSortText}"/>
+                            <CheckBox Style="{StaticResource SettingsToggle}" IsChecked="{Binding ShowSkydiveLimits}" Click="SkydiveChanged_Click"
+                                      Margin="0,16,0,4" AutomationProperties.Name="{Binding SkydiveText}">
+                                <TextBlock Text="{Binding SkydiveText}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            </CheckBox>
+                            <TextBlock Text="{Binding SkydiveHelp}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="28,0,0,0"/>
                             <TextBlock Text="{DynamicResource WindowSettings}" Style="{StaticResource FieldLabel}" Margin="0,16,0,6"/>
                             <TextBlock Text="{DynamicResource WindowDefault}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                             <DockPanel>

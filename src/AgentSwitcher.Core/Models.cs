@@ -443,6 +443,14 @@ public sealed record QuotaHistoryPoint(
     }
 }
 
+// The holiday trial is independent of Codex quotas and never participates in failover.
+public sealed record SkydiveTrial(double PercentLeft, DateTimeOffset? ResetAt)
+{
+    public static readonly DateTimeOffset EndsAt = new(2027, 1, 2, 18, 0, 0, TimeSpan.Zero);
+    public bool IsCurrent(DateTimeOffset now) => now < EndsAt && (ResetAt is null || now < ResetAt);
+    public int MinutesLeft => (int)Math.Round(60 * PercentLeft / 100, MidpointRounding.AwayFromZero);
+}
+
 public sealed record UsageSnapshot(
     Guid ProfileId,
     IReadOnlyList<QuotaWindow> Windows,
@@ -453,7 +461,8 @@ public sealed record UsageSnapshot(
     // Saved ("banked") rate-limit resets the provider reports as ready to redeem. Only Codex
     // exposes this today; null means the provider did not report it.
     int? ResetCreditsAvailable = null,
-    DateTimeOffset? SubscriptionUntil = null);
+    DateTimeOffset? SubscriptionUntil = null,
+    SkydiveTrial? Skydive = null);
 
 public sealed record SessionDescriptor(
     string Fingerprint,
@@ -559,7 +568,8 @@ public sealed record AppSettings(
     bool DesktopNotifyResetCredit = true,
     bool DesktopNotifyScheduledResetWeekly = false,
     bool DesktopNotifyUnscheduledResetWeekly = true,
-    bool AutoTrackNewAccounts = true)
+    bool AutoTrackNewAccounts = true,
+    bool ShowSkydiveLimits = false)
 {
     // A provider with tracking off is ignored everywhere: no usage refresh, no live-session
     // detection, no auto-failover, no notifications, and it is hidden from navigation and the tray.
